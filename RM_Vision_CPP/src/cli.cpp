@@ -1,0 +1,444 @@
+#include "rmv/cli.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cctype>
+#include <cmath>
+#include <csignal>
+#include <ctime>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <opencv2/core.hpp>
+#include <opencv2/highgui.hpp>
+#include <opencv2/videoio.hpp>
+
+#include "rmv/camera.hpp"
+#include "rmv/config.hpp"
+#include "rmv/overlay.hpp"
+#include "rmv/pipeline.hpp"
+#include "rmv/protocol.hpp"
+#include "rmv/serial_port.hpp"
+
+namespace rmv {
+namespace {
+
+enum class LogLevel : int { Debug = 0, Info = 1, Warning = 2, Error = 3 };
+LogLevel gLogLevel = LogLevel::Info;
+volatile std::sig_atomic_t gStopRequested = 0;
+
+void onSignal(int) { gStopRequested = 1; }
+
+const char* levelName(LogLevel level) {
+    switch (level) {
+        case LogLevel::Debug: return "DEBUG";
+        case LogLevel::Info: return "INFO";
+        case LogLevel::Warning: return "WARNING";
+        case LogLevel::Error: return "ERROR";
+    }
+    return "INFO";
+}
+
+void logMessage(LogLevel level, const std::string& message) {
+    if (static_cast<int>(level) < static_cast<int>(gLogLevel)) {
+        return;
+    }
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char timeText[16];
+    std::strftime(timeText, sizeof(timeText), "%H:%M:%S", &local);
+    std::cerr << timeText << ' ' << levelName(level) << " rm_vision: " << message << '\n';
+}
+
+double steadySeconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+class CliError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+struct CliOptions {
+    bool help = false;
+    std::optional<std::filesystem::path> config;
+    std::optional<std::string> source;
+    std::optional<Color> color;
+    std::optional<std::string> serial;
+    bool noSerial = false;
+    std::optional<int> baud;
+    bool display = false;
+    std::optional<std::string> record;
+    int maxFrames = 0;
+    bool printTelemetry = false;
+    std::string logLevel = "INFO";
+};
+
+const char* kUsage =
+    "用法: rm-vision-cpp [选项]\n"
+    "  --config PATH          TOML 配置；省略时尝试读取 ./config.toml\n"
+    "  --source SOURCE        csi、usb:0、v4l2:/dev/video0 或视频文件路径\n"
+    "  --color red|blue       启动时选择的敌方颜色\n"
+    "  --serial PORT          UART 设备，例如 /dev/serial0\n"
+    "  --no-serial            不打开串口（离线/无电控调试）\n"
+    "  --baud N               UART 波特率\n"
+    "  --display              显示预览窗口，r/b 切换红蓝，q 退出\n"
+    "  --record VIDEO         录制带标注的视频（.avi 用 MJPG，其余用 mp4v）\n"
+    "  --max-frames N         处理 N 帧后退出；0 表示不限制\n"
+    "  --print-telemetry      逐帧打印 AIM 遥测\n"
+    "  --log-level LEVEL      DEBUG / INFO / WARNING / ERROR\n"
+    "  -h, --help             显示本帮助\n";
+
+int parseInteger(const std::string& text, const std::string& option) {
+    try {
+        std::size_t used = 0;
+        const int value = std::stoi(text, &used, 10);
+        if (used != text.size()) {
+            throw std::invalid_argument("trailing");
+        }
+        return value;
+    } catch (const std::exception&) {
+        throw CliError("选项 " + option + " 需要整数，收到 '" + text + "'");
+    }
+}
+
+std::string takeValue(const std::vector<std::string>& args, std::size_t& index,
+                      const std::string& option) {
+    if (index + 1 >= args.size()) {
+        throw CliError("选项 " + option + " 缺少参数");
+    }
+    return args[++index];
+}
+
+CliOptions parseOptions(const std::vector<std::string>& args) {
+    CliOptions options;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "-h" || arg == "--help") {
+            options.help = true;
+        } else if (arg == "--config") {
+            options.config = std::filesystem::path(takeValue(args, i, arg));
+        } else if (arg == "--source") {
+            options.source = takeValue(args, i, arg);
+        } else if (arg == "--color") {
+            try {
+                options.color = parseColor(takeValue(args, i, arg));
+            } catch (const std::invalid_argument& error) {
+                throw CliError(error.what());
+            }
+        } else if (arg == "--serial") {
+            if (options.noSerial) {
+                throw CliError("--serial 与 --no-serial 不能同时使用");
+            }
+            options.serial = takeValue(args, i, arg);
+        } else if (arg == "--no-serial") {
+            if (options.serial.has_value()) {
+                throw CliError("--serial 与 --no-serial 不能同时使用");
+            }
+            options.noSerial = true;
+        } else if (arg == "--baud") {
+            options.baud = parseInteger(takeValue(args, i, arg), arg);
+        } else if (arg == "--display") {
+            options.display = true;
+        } else if (arg == "--record") {
+            options.record = takeValue(args, i, arg);
+        } else if (arg == "--max-frames") {
+            options.maxFrames = parseInteger(takeValue(args, i, arg), arg);
+        } else if (arg == "--print-telemetry") {
+            options.printTelemetry = true;
+        } else if (arg == "--log-level") {
+            options.logLevel = takeValue(args, i, arg);
+            if (options.logLevel != "DEBUG" && options.logLevel != "INFO" &&
+                options.logLevel != "WARNING" && options.logLevel != "ERROR") {
+                throw CliError("--log-level 必须是 DEBUG/INFO/WARNING/ERROR");
+            }
+        } else {
+            throw CliError("未知选项: " + arg + "（用 --help 查看说明）");
+        }
+    }
+    return options;
+}
+
+AppConfig runtimeConfig(const CliOptions& options) {
+    AppConfig config = loadConfigOrDefault(options.config.value_or(std::filesystem::path{}));
+    if (options.color.has_value()) {
+        config.targetColor = *options.color;
+    }
+    if (options.source.has_value()) {
+        config.camera.source = *options.source;
+    }
+    if (options.baud.has_value()) {
+        if (*options.baud <= 0) {
+            throw ConfigError("--baud 必须大于 0");
+        }
+        config.serial.baud = *options.baud;
+    }
+    if (options.noSerial) {
+        config.serial.enabled = false;
+    } else if (options.serial.has_value()) {
+        config.serial.enabled = true;
+        config.serial.port = *options.serial;
+    }
+    if (options.maxFrames < 0) {
+        throw ConfigError("--max-frames 不能为负数");
+    }
+    return validateConfig(std::move(config));
+}
+
+std::string formatTelemetry(const AimTelemetry& telemetry) {
+    std::ostringstream out;
+    out << "seq=" << std::setw(6) << telemetry.frameSeq << " t=" << std::setw(7)
+        << telemetry.uptimeMs << "ms " << stateLabel(telemetry.state) << " "
+        << colorLabel(telemetry.color) << " valid=" << (telemetry.valid ? 1 : 0)
+        << " id=" << std::setw(3) << telemetry.targetId << " conf=" << std::setw(3)
+        << static_cast<int>(telemetry.confidence) << "% center=(" << std::setw(4)
+        << telemetry.centerX << "," << std::setw(4) << telemetry.centerY << ") size=("
+        << std::setw(4) << telemetry.width << "," << std::setw(4) << telemetry.height
+        << ") err=(" << std::showpos << telemetry.errorX << "," << telemetry.errorY
+        << std::noshowpos << ") per-mille";
+    return out.str();
+}
+
+class RateMeter {
+public:
+    double update() {
+        const double now = steadySeconds();
+        if (last_.has_value()) {
+            const double delta = now - *last_;
+            if (delta > 0.0) {
+                const double instant = 1.0 / delta;
+                value_ = value_.has_value() ? *value_ * 0.85 + instant * 0.15 : instant;
+            }
+        }
+        last_ = now;
+        return value_.value_or(0.0);
+    }
+
+private:
+    std::optional<double> last_;
+    std::optional<double> value_;
+};
+
+int runCliImpl(const CliOptions& options) {
+    const AppConfig config = runtimeConfig(options);
+    std::unique_ptr<CameraSource> source = createCameraSource(config.camera.source, config.camera);
+    std::unique_ptr<SerialLink> link;
+    if (config.serial.enabled) {
+        link = std::make_unique<SerialLink>(config.serial.port, config.serial.baud,
+                                            config.serial.writeTimeoutS);
+    }
+    VisionPipeline pipeline(config);
+    FrameParser rxParser;
+    RateMeter rate;
+    std::optional<cv::VideoWriter> writer;
+    bool displayEnabled = options.display;
+    gStopRequested = 0;
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+
+    logMessage(LogLevel::Info,
+               "启动: source=" + config.camera.source + " " + std::to_string(config.camera.width) +
+                   "x" + std::to_string(config.camera.height) + " target=" +
+                   colorLabel(config.targetColor) +
+                   " serial=" +
+                   (link ? config.serial.port + "@" + std::to_string(config.serial.baud)
+                         : std::string("disabled")) +
+                   " display=" + (displayEnabled ? "on" : "off"));
+
+    const double started = steadySeconds();
+    int processed = 0;
+    bool hadResult = false;
+    TrackingState lastState = TrackingState::Searching;
+    try {
+        for (;;) {
+            if (gStopRequested != 0) {
+                break;
+            }
+            std::optional<Frame> frame = source->read();
+            if (!frame.has_value()) {
+                break;
+            }
+            if (link) {
+                const std::vector<std::uint8_t> received = link->readAvailable();
+                if (!received.empty()) {
+                    for (const ProtocolFrame& command : rxParser.feed(received)) {
+                        auto reply = pipeline.handleCommand(command);
+                        if (reply.has_value()) {
+                            link->write(*reply);
+                            if (command.type == static_cast<std::uint8_t>(MessageType::SetColor)) {
+                                FrameParser replyParser;
+                                const auto replyFrames = replyParser.feed(*reply);
+                                std::string result = "?";
+                                if (!replyFrames.empty()) {
+                                    try {
+                                        result = std::to_string(static_cast<int>(
+                                            unpackAckPayload(replyFrames.front().payload).result));
+                                    } catch (const ProtocolError&) {
+                                    }
+                                }
+                                logMessage(LogLevel::Info,
+                                           "收到 SET_COLOR 请求: color=" +
+                                               std::to_string(command.payload.empty()
+                                                                  ? 0
+                                                                  : command.payload[0]) +
+                                               " result=" + result + " active=" +
+                                               colorLabel(pipeline.color()));
+                            }
+                        }
+                    }
+                }
+            }
+
+            ProcessResult result = pipeline.process(frame->image, frame->timestampS);
+            hadResult = true;
+            lastState = result.telemetry.state;
+            if (link) {
+                link->write(buildAimFrame(result.telemetry));
+            }
+            if (options.printTelemetry) {
+                std::cout << formatTelemetry(result.telemetry) << '\n' << std::flush;
+            }
+            const double measuredFps = rate.update();
+            std::optional<cv::Mat> canvas;
+            if (displayEnabled || options.record.has_value()) {
+                canvas = annotateFrame(frame->image, result.detection, result.track,
+                                       pipeline.color(), measuredFps, result.elapsedMs);
+            }
+            if (options.record.has_value() && canvas.has_value()) {
+                if (!writer.has_value()) {
+                    const std::filesystem::path path(*options.record);
+                    if (path.has_parent_path()) {
+                        std::filesystem::create_directories(path.parent_path());
+                    }
+                    std::string extension = path.extension().string();
+                    std::transform(extension.begin(), extension.end(), extension.begin(),
+                                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    const bool avi = extension == ".avi";
+                    const int fourcc = avi ? cv::VideoWriter::fourcc('M', 'J', 'P', 'G')
+                                           : cv::VideoWriter::fourcc('m', 'p', '4', 'v');
+                    writer.emplace(path.string(), fourcc, source->fps(),
+                                   cv::Size(canvas->cols, canvas->rows));
+                    if (!writer->isOpened()) {
+                        writer.reset();
+                        throw CameraError("无法创建录制文件 " + path.string());
+                    }
+                    logMessage(LogLevel::Info,
+                               "正在录制: " + path.string() + " (" +
+                                   std::to_string(static_cast<int>(source->fps() * 10.0) / 10.0) +
+                                   " fps)");
+                }
+                writer->write(*canvas);
+            }
+            if (displayEnabled && canvas.has_value()) {
+                try {
+                    cv::imshow("RM Vision", *canvas);
+                    const int key = cv::waitKey(1) & 0xFF;
+                    if (key == 'q' || key == 27) {
+                        ++processed;
+                        break;
+                    }
+                    if (key == 'r' || key == 'b') {
+                        const Color requested = key == 'r' ? Color::Red : Color::Blue;
+                        const bool changed = pipeline.setColor(requested);
+                        logMessage(LogLevel::Info,
+                                   std::string("键盘切换颜色 -> ") + colorLabel(requested) +
+                                       (changed ? "" : "（未变化）"));
+                    }
+                } catch (const cv::Exception& error) {
+                    displayEnabled = false;
+                    logMessage(LogLevel::Warning,
+                               std::string("当前 OpenCV 无法打开窗口（可能是 headless 构建），继续"
+                                           "无窗口运行；需要预览时请安装带 GUI 的 OpenCV。原因: ") +
+                                   error.what());
+                }
+            }
+            ++processed;
+            if (options.maxFrames > 0 && processed >= options.maxFrames) {
+                break;
+            }
+        }
+    } catch (...) {
+        if (writer.has_value()) writer->release();
+        if (displayEnabled) {
+            try { cv::destroyAllWindows(); } catch (const cv::Exception&) {}
+        }
+        throw;
+    }
+    if (writer.has_value()) writer->release();
+    if (displayEnabled) {
+        try { cv::destroyAllWindows(); } catch (const cv::Exception&) {}
+    }
+    const double elapsed = steadySeconds() - started;
+    if (processed > 0) {
+        std::ostringstream summary;
+        summary << "结束: frames=" << processed << " elapsed=" << std::fixed << std::setprecision(2)
+                << elapsed << "s throughput=" << std::setprecision(1)
+                << processed / std::max(elapsed, 1e-9) << " fps last="
+                << (hadResult ? stateLabel(lastState) : "NONE");
+        logMessage(LogLevel::Info, summary.str());
+    } else {
+        logMessage(LogLevel::Warning, "没有处理到任何帧");
+    }
+    return gStopRequested != 0 ? 130 : 0;
+}
+
+}  // namespace
+
+int runCli(const std::vector<std::string>& args) {
+    CliOptions options;
+    try {
+        options = parseOptions(args);
+    } catch (const CliError& error) {
+        std::cerr << "ERROR rm_vision: " << error.what() << '\n';
+        return 2;
+    }
+    if (options.help) {
+        std::cout << kUsage;
+        return 0;
+    }
+    if (options.logLevel == "DEBUG") gLogLevel = LogLevel::Debug;
+    else if (options.logLevel == "INFO") gLogLevel = LogLevel::Info;
+    else if (options.logLevel == "WARNING") gLogLevel = LogLevel::Warning;
+    else gLogLevel = LogLevel::Error;
+    try {
+        return runCliImpl(options);
+    } catch (const ConfigError& error) {
+        logMessage(LogLevel::Error, std::string("配置错误: ") + error.what());
+        return 2;
+    } catch (const CameraError& error) {
+        logMessage(LogLevel::Error, error.what());
+        return 2;
+    } catch (const LinkError& error) {
+        logMessage(LogLevel::Error, error.what());
+        return 2;
+    } catch (const cv::Exception& error) {
+        logMessage(LogLevel::Error, std::string("OpenCV 错误: ") + error.what());
+        return 2;
+    } catch (const std::exception& error) {
+        logMessage(LogLevel::Error, std::string("运行错误: ") + error.what());
+        return 2;
+    }
+}
+
+int runCli(int argc, char** argv) {
+    std::vector<std::string> args;
+    for (int i = 1; i < argc; ++i) {
+        args.emplace_back(argv[i]);
+    }
+    return runCli(args);
+}
+
+}  // namespace rmv

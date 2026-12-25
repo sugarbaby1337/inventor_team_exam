@@ -1,0 +1,49 @@
+# C++ 视觉端默认配置；字段和 Python 版一致。
+target_color = "red"
+
+[camera]
+# "csi" 使用 rpicam-vid/libcamera-vid 的 MJPEG 流（Linux 树莓派）
+# "usb:0" 使用 V4L2/USB 摄像头；其他存在路径为离线视频文件
+source = "csi"
+width = 640
+height = 480
+fps = 30
+fourcc = "MJPG"
+buffer_count = 4
+
+[detector]
+red_hue_ranges = [[0, 12], [168, 179]]
+blue_hue_ranges = [[95, 135]]
+min_saturation = 100
+min_value = 110
+min_bar_area = 24.0
+min_bar_height = 12.0
+min_bar_aspect = 1.8
+max_bar_aspect = 16.0
+max_bar_tilt_deg = 35.0
+min_bar_fill = 0.35
+morph_kernel = 3
+min_height_ratio = 0.60
+max_tilt_diff_deg = 20.0
+max_center_y_diff_ratio = 1.00
+min_spacing_ratio = 0.75
+max_spacing_ratio = 3.80
+spacing_ratio_ideal = 1.65
+min_armor_aspect = 1.0
+max_armor_aspect = 4.5
+min_confidence = 0.35
+
+[tracker]
+alpha = 0.55
+beta = 0.12
+max_dt_s = 0.12
+reacquire_window_s = 0.25
+assoc_gate_ratio = 0.65
+assoc_gate_min_px = 24.0
+reacquire_center_weight = 0.25
+
+[serial]
+enabled = true
+port = "/dev/serial0"
+baud = 115200
+write_timeout_s = 0.05
