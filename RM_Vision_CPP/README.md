@@ -9,8 +9,8 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 根目录就是 CMake 工程；已包含源码、测试、配置、文档、固件协议参考与合成演示视频，
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
-> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 47 个测试
-> 用例、2484 个断言和合成轨迹 benchmark；Linux 专用代码（CSI 管道、termios UART）
+> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 54 个测试
+> 用例、2586 个断言和合成轨迹 benchmark；Linux 专用代码（CSI 管道、termios UART）
 > 只做了面向 `x86_64-linux-gnu` 的交叉编译检查，**尚未在真实树莓派 4B、摄像头、
 > 装甲板和电控上运行验证**。实机参数和指标必须按 [实机调参与验收](docs/TUNING.md)
 > 自行测量，合成数字不能当作 95%/15 fps 的实机证明。
@@ -29,9 +29,11 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 | 跟踪/丢失 | alpha-beta 滤波，无效帧误差全零 | 同；`AimTelemetry` 仍按 26 字节发送 |
 | UART | pyserial + 非阻塞轮询 | Linux `termios` 非阻塞读 + `poll` 写超时 |
 | 配置 | Python `tomllib` 读取 TOML | 自带的聚焦 TOML 子集解析器，兼容本项目的 `config.toml` |
+| 相机标定/去畸变 | 需另行标定，主程序未自动加载 | 内置 `calib` 工具；主程序自动加载 `camera.yml`，一次性建映射、逐帧去畸变后再识别 |
 | 帧率 | 30 fps 目标 | 同一帧率参数；CSI MJPEG 的帧率由 `rpicam-vid --framerate` 设置 |
 
-`config.toml` 的字段、默认值与 Python 版相同。C++ 解析器支持本项目用到的 TOML
+`config.toml` 的相机/识别/跟踪/串口字段和默认值与 Python 版相同；C++ 版额外有
+`[calibration]` 段（见 [相机标定与自动去畸变](docs/CALIBRATION.md)）。C++ 解析器支持本项目用到的 TOML
 子集（`[section]`、`key = value`、字符串/布尔/整数/浮点/嵌套数组、`#` 注释），
 不是完整 TOML 规范；未知键、类型错误、越界值都会报错。`buffer_count` 在 C++ 的
 CSI 子进程路径中不生效（保留以兼容同一份配置）。
@@ -59,11 +61,12 @@ ctest --test-dir build --output-on-failure
 构建产物在 `build/`：
 
 - `rm-vision-cpp`：主程序
+- `calib`：相机标定/拍照/自检工具（`capture`、`calib`、`synth`；不再生成棋盘格）
 - `rmv_benchmark`：合成 benchmark / 演示视频
 - `rmv_tests`：离线测试（CTest 一条测试可执行文件）
 
 `libopencv-dev` 可能比较大；若只做离线开发、不显示预览，可自行构建仅含
-`core,imgproc,imgcodecs,videoio,highgui` 的 OpenCV。C++ 主程序编译需要 OpenCV
+`core,imgproc,imgcodecs,videoio,highgui,calib3d` 的 OpenCV。C++ 主程序编译需要 OpenCV
 HighGUI 头文件/库（`--display` 用 `cv::imshow`）；没有显示环境时不要加 `--display`。
 
 ## 3. 运行
@@ -145,6 +148,33 @@ cd ~/RM_Vision_CPP
 [`docs/images/preview_lost.png`](docs/images/preview_lost.png)。这些数字只验证算法
 和状态机在合成图上的自洽性，不代表实机识别率、闭环指向误差或 Pi 4 帧率。
 
+### 3.4 相机标定与自动去畸变
+
+使用你现有的棋盘格纸，**不再生成可打印棋盘格**。默认按 9×6 内角点、实测方格边长
+19.7359 mm 写在 `config.toml` 的 `[calibration]`；如果纸的实际尺寸不同，改
+`square_mm` 或命令行传 `--square-mm`。
+
+```bash
+cd ~/RM_Vision_CPP
+
+# 1) 拍照：复用主程序的 CSI MJPEG / USB 后端；BOARD OK 时按空格保存
+./build/calib capture calib_work/photos --source csi
+
+# 2) 标定：默认在当前目录写 camera.yml 和 calib_compare.png
+./build/calib calib calib_work/photos
+
+# 3) 之后主程序自动读取 camera.yml，检测前先去畸变
+./build/rm-vision-cpp --config config.toml --color red
+```
+
+- `calib` 还支持 `--output PATH`、`--compare PATH`、`--cols N`、`--rows N`、
+  `--square-mm X`、`--min-images N`、拍照时 `--source usb:0` / `--width` / `--height`。
+- 主程序：`[calibration] enabled=true, file="camera.yml"` 默认开启；文件不存在会警告并
+  回退未去畸变画面；文件损坏或与帧分辨率不匹配会直接报错退出。临时可用
+  `--calibration PATH` 指定文件、`--no-calibration` 关闭去畸变。
+- 详细步骤、拍摄要求、结果判断、`synth` 自检和全部已修复问题见
+  [相机标定与自动去畸变](docs/CALIBRATION.md)。
+
 ## 4. C++ 测试
 
 ```bash
@@ -154,10 +184,11 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **47 个测试用例、2484 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **54 个测试用例、2586 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
-标注录制和 CLI 错误路径。测试在 Windows 用 Zig C++（Clang 22/libc++）与自编译
+标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退和 CLI 错误路径。
+测试在 Windows 用 Zig C++（Clang 22/libc++）与自编译
 OpenCV 4.12 以 `-Wall -Wextra -Wpedantic -Werror` 构建通过；Linux 专用源文件另做
 了 `x86_64-linux-gnu` 交叉编译检查，但需在树莓派上用系统 g++ 再实机验证。
 
@@ -179,11 +210,13 @@ RM_Vision_CPP/
 │   ├── serial_port.hpp    termios UART
 │   ├── synthetic.hpp      合成装甲板场景
 │   ├── overlay.hpp        标注绘制
+│   ├── calibration.hpp    标定板、K/D 读写校验与预计算映射去畸变
 │   └── cli.hpp            命令行入口
 ├── src/                   对应实现 + main.cpp
 ├── tools/benchmark.cpp    合成 benchmark 可执行文件
-├── tests/                 自包含测试框架 + 47 个用例
-├── docs/                  协议、调参、UART 上机补充、benchmark 结果与预览图
+├── tools/calib.cpp        拍照、标定、合成自检工具（已并入 CMake）
+├── tests/                 自包含测试框架 + 54 个用例
+├── docs/                  协议、调参、标定手册、UART 上机补充、benchmark 结果与预览图
 ├── firmware/              C99 电控协议参考与黄金向量测试
 └── demo/                  C++ 版合成演示视频
 ```
@@ -199,6 +232,8 @@ RM_Vision_CPP/
   `--no-serial` 和视频文件/USB 做离线测试。
 - **未实现**：装甲板数字 OCR/大小分类、三轴 roll 正立、欧拉角/四元数通信、完整
   电控 PID/舵机控制。`error_x/error_y` 是归一化像素误差（‰），不是角度。
+- **标定使用范围**：`camera.yml` 的 K/D 已用于主程序实时去畸变，但还没有做
+  PnP/欧拉角/roll 解算；换镜头、分辨率或裁剪后要重新标定，或临时 `--no-calibration`。
 - **实机调参**：默认 HSV/几何参数只在合成图上验证。请用真实摄像头录像，按
   [实机调参与验收](docs/TUNING.md) 调 `config.toml` 并实测 2 m 识别率、0.5 m/s
   闭环误差、静止抖动、丢失 3 s 和 10 min 连续运行。
@@ -206,5 +241,5 @@ RM_Vision_CPP/
   MJPEG 编码/解码、UART、显示/录制和树莓派 CPU 会共同决定实机帧率，必须实测 ≥15 fps。
 - **TOML**：仅实现项目所需子集；不要在配置里写多行字符串、内联表、日期等高级
   TOML 语法。未知字段会被拒绝，避免拼写错误静默生效。
-- **Git**：本文件夹是为使用方便整理的纯源码包，不含 `.git`；完整 Git 历史保留在
-  `C:\dsh工作区\rm-vision`（`main` 为初始基线，开发提交在 `develop`）。
+- **Git**：完整开发历史也保存在 `C:\dsh工作区\rm-vision`；桌面副本是否带 `.git`
+  取决于分发方式，以实际目录中的仓库状态为准。

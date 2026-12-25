@@ -6,6 +6,7 @@
 #include <opencv2/videoio.hpp>
 
 #include "rmv/cli.hpp"
+#include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
 #include "rmv/synthetic.hpp"
 #include "test_framework.hpp"
@@ -108,8 +109,8 @@ TEST_CASE(cli_offline_replay_prints_telemetry_and_records_annotated_video) {
     StreamCapture capture;
     const int rc = runCli({"--config", (rmvtest::sourceDir() / "config.toml").string(),
                            "--source", source.string(), "--color", "red", "--no-serial",
-                           "--print-telemetry", "--record", record.string(), "--max-frames", "4",
-                           "--log-level", "WARNING"});
+                           "--no-calibration", "--print-telemetry", "--record", record.string(),
+                           "--max-frames", "4", "--log-level", "WARNING"});
     CHECK_EQ(rc, 0);
     const std::vector<std::string> outputLines = lines(capture.out());
     CHECK_EQ(outputLines.size(), std::size_t{4});
@@ -135,7 +136,8 @@ TEST_CASE(cli_offline_reports_loss_with_zero_error) {
     makeVideo(source, frames);
     StreamCapture capture;
     const int rc = runCli({"--source", source.string(), "--color", "blue", "--no-serial",
-                           "--print-telemetry", "--max-frames", "6", "--log-level", "ERROR"});
+                           "--no-calibration", "--print-telemetry", "--max-frames", "6",
+                           "--log-level", "ERROR"});
     CHECK_EQ(rc, 0);
     const std::vector<std::string> outputLines = lines(capture.out());
     CHECK_EQ(outputLines.size(), std::size_t{6});
@@ -159,7 +161,7 @@ TEST_CASE(cli_missing_source_bad_config_and_bad_baud_return_two) {
     {
         StreamCapture capture;
         CHECK_EQ(runCli({"--source", (dir / "missing_video.mp4").string(), "--no-serial",
-                         "--log-level", "ERROR"}),
+                         "--no-calibration", "--log-level", "ERROR"}),
                  2);
         CHECK(capture.err().find("未知的摄像头来源") != std::string::npos);
     }
@@ -177,4 +179,87 @@ TEST_CASE(cli_missing_source_bad_config_and_bad_baud_return_two) {
         StreamCapture capture;
         CHECK_EQ(runCli({"--max-frames", "-1", "--no-serial", "--log-level", "ERROR"}), 2);
     }
+}
+
+TEST_CASE(cli_calibration_enabled_uses_undistorter_and_reports_bad_files) {
+    const auto dir = rmvtest::freshDir("cli_calibration");
+    const auto source = dir / "input.avi";
+    makeVideo(source, {{armor(320, 240, Color::Red)},
+                       {armor(330, 240, Color::Red)},
+                       {armor(340, 240, Color::Red)}});
+    CameraCalibration calibration;
+    calibration.imageWidth = 640;
+    calibration.imageHeight = 480;
+    calibration.cameraMatrix =
+        (cv::Mat_<double>(3, 3) << 520.0, 0.0, 320.0, 0.0, 522.0, 240.0, 0.0, 0.0, 1.0);
+    calibration.distortion = (cv::Mat_<double>(1, 5) << 0.0, 0.0, 0.0, 0.0, 0.0);
+    calibration.rms = 0.2;
+    const auto calibrationPath = dir / "camera.yml";
+    saveCameraCalibration(calibrationPath, calibration);
+
+    {
+        StreamCapture capture;
+        const int rc = runCli({"--source", source.string(), "--color", "red", "--no-serial",
+                               "--calibration", calibrationPath.string(), "--print-telemetry",
+                               "--max-frames", "2", "--log-level", "ERROR"});
+        CHECK_EQ(rc, 0);
+        const auto outputLines = lines(capture.out());
+        CHECK_EQ(outputLines.size(), std::size_t{2});
+        for (const auto& line : outputLines) {
+            CHECK(line.find("TRACKING RED") != std::string::npos);
+            CHECK(line.find("valid=1") != std::string::npos);
+        }
+    }
+    {
+        StreamCapture capture;
+        const int rc = runCli({"--source", source.string(), "--color", "red", "--no-serial",
+                               "--calibration", (dir / "missing.yml").string(), "--max-frames",
+                               "1", "--log-level", "ERROR"});
+        CHECK_EQ(rc, 2);
+        CHECK(capture.err().find("找不到 --calibration 指定的标定文件") != std::string::npos);
+    }
+    {
+        CameraCalibration wrongSize = calibration;
+        wrongSize.imageWidth = 320;
+        wrongSize.imageHeight = 240;
+        wrongSize.cameraMatrix.at<double>(0, 2) = 160.0;
+        wrongSize.cameraMatrix.at<double>(1, 2) = 120.0;
+        const auto wrongPath = dir / "wrong_size.yml";
+        saveCameraCalibration(wrongPath, wrongSize);
+        StreamCapture capture;
+        const int rc = runCli({"--source", source.string(), "--color", "red", "--no-serial",
+                               "--calibration", wrongPath.string(), "--max-frames", "1",
+                               "--log-level", "ERROR"});
+        CHECK_EQ(rc, 2);
+        CHECK(capture.err().find("与 camera.yml 的 320x240 不一致") != std::string::npos);
+    }
+    {
+        StreamCapture capture;
+        const int rc = runCli({"--source", source.string(), "--color", "red", "--no-serial",
+                               "--calibration", calibrationPath.string(), "--no-calibration",
+                               "--max-frames", "1", "--log-level", "ERROR"});
+        CHECK_EQ(rc, 2);
+        CHECK(capture.err().find("不能同时使用") != std::string::npos);
+    }
+}
+
+TEST_CASE(cli_missing_default_calibration_warns_and_continues) {
+    const auto dir = rmvtest::freshDir("cli_missing_calibration");
+    const auto source = dir / "input.avi";
+    makeVideo(source, {{armor(320, 240, Color::Red)}, {armor(320, 240, Color::Red)}});
+    const auto absent = dir / "no_such_calibration.yml";
+    const auto configPath = rmvtest::writeText(
+        dir / "config.toml",
+        "[calibration]\nenabled = true\nfile = \"" +
+            absent.generic_string() +
+            "\"\n");
+    StreamCapture capture;
+    const int rc = runCli({"--config", configPath.string(), "--source", source.string(),
+                           "--no-serial", "--print-telemetry", "--max-frames", "2",
+                           "--log-level", "WARNING"});
+    CHECK_EQ(rc, 0);
+    CHECK(capture.err().find("未找到标定文件") != std::string::npos);
+    const auto outputLines = lines(capture.out());
+    CHECK_EQ(outputLines.size(), std::size_t{2});
+    if (!outputLines.empty()) CHECK(outputLines[0].find("valid=1") != std::string::npos);
 }

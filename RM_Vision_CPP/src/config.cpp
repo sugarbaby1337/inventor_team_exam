@@ -457,6 +457,18 @@ AppConfig validateConfig(AppConfig config) {
     expectCondition(config.serial.baud > 0, "[serial] baud 必须大于 0");
     expectCondition(config.serial.writeTimeoutS > 0.0,
                     "[serial] write_timeout_s 必须大于 0");
+
+    config.calibration.file = trim(config.calibration.file);
+    expectCondition(!config.calibration.file.empty(), "[calibration] file 不能为空");
+    expectCondition(config.calibration.boardCols >= 2 && config.calibration.boardCols <= 20,
+                    "[calibration] board_cols 必须在 2..20");
+    expectCondition(config.calibration.boardRows >= 2 && config.calibration.boardRows <= 20,
+                    "[calibration] board_rows 必须在 2..20");
+    expectCondition(std::isfinite(config.calibration.squareMm) &&
+                         config.calibration.squareMm > 0.0 && config.calibration.squareMm <= 500.0,
+                    "[calibration] square_mm 必须是 (0, 500] mm 内的有限数");
+    expectCondition(config.calibration.minImages >= 3 && config.calibration.minImages <= 500,
+                    "[calibration] min_images 必须在 3..500");
     return config;
 }
 
@@ -489,7 +501,8 @@ AppConfig loadConfig(const std::filesystem::path& path) {
     }
     for (const auto& [name, unused] : sections) {
         (void)unused;
-        if (name != "camera" && name != "detector" && name != "tracker" && name != "serial") {
+        if (name != "camera" && name != "detector" && name != "tracker" &&
+            name != "serial" && name != "calibration") {
             throw ConfigError("未知配置表: [" + name + "]");
         }
     }
@@ -580,6 +593,21 @@ AppConfig loadConfig(const std::filesystem::path& path) {
         if (const auto* v = findValue(table, "port")) serial.port = asString(*v, "[serial] port");
         if (const auto* v = findValue(table, "baud")) serial.baud = asInt(*v, "[serial] baud");
         if (const auto* v = findValue(table, "write_timeout_s")) serial.writeTimeoutS = asNumber(*v, "[serial] write_timeout_s");
+    }
+
+    if (const auto section = sections.find("calibration"); section != sections.end()) {
+        const auto& table = section->second;
+        requireTableKeys(table,
+                         {"enabled", "file", "board_cols", "board_rows", "square_mm",
+                          "min_images"},
+                         "calibration");
+        auto& calibration = config.calibration;
+        if (const auto* v = findValue(table, "enabled")) calibration.enabled = asBool(*v, "[calibration] enabled");
+        if (const auto* v = findValue(table, "file")) calibration.file = asString(*v, "[calibration] file");
+        if (const auto* v = findValue(table, "board_cols")) calibration.boardCols = asInt(*v, "[calibration] board_cols");
+        if (const auto* v = findValue(table, "board_rows")) calibration.boardRows = asInt(*v, "[calibration] board_rows");
+        if (const auto* v = findValue(table, "square_mm")) calibration.squareMm = asNumber(*v, "[calibration] square_mm");
+        if (const auto* v = findValue(table, "min_images")) calibration.minImages = asInt(*v, "[calibration] min_images");
     }
 
     return validateConfig(std::move(config));

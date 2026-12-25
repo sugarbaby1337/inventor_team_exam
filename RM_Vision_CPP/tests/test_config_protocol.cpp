@@ -267,6 +267,12 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_NEAR(config.tracker.alpha, 0.55, 1e-12);
     CHECK_EQ(config.serial.port, std::string("/dev/serial0"));
     CHECK_EQ(config.serial.baud, 115200);
+    CHECK(config.calibration.enabled);
+    CHECK_EQ(config.calibration.file, std::string("camera.yml"));
+    CHECK_EQ(config.calibration.boardCols, 9);
+    CHECK_EQ(config.calibration.boardRows, 6);
+    CHECK_NEAR(config.calibration.squareMm, 19.7359, 1e-9);
+    CHECK_EQ(config.calibration.minImages, 8);
     CHECK_THROWS_AS(loadConfig(rmvtest::freshDir("config_missing") / "nope.toml"), ConfigError);
 }
 
@@ -281,7 +287,10 @@ TEST_CASE(config_partial_override_and_coercion) {
         "[tracker]\n"
         "alpha = 1\nbeta = 0\nreacquire_window_s = 0.2\nmax_dt_s = 0.1\n"
         "[serial]\n"
-        "enabled = false\nport = \"  /dev/ttyUSB0  \"\nbaud = 921600\n");
+        "enabled = false\nport = \"  /dev/ttyUSB0  \"\nbaud = 921600\n"
+        "[calibration]\n"
+        "enabled = true\nfile = \"calib/my.yml\"\nboard_cols = 7\nboard_rows = 5\n"
+        "square_mm = 25.0\nmin_images = 12\n");
     const AppConfig config = loadConfig(path);
     CHECK(config.targetColor == Color::Blue);
     CHECK_EQ(config.camera.width, 1280);
@@ -292,6 +301,12 @@ TEST_CASE(config_partial_override_and_coercion) {
     CHECK_EQ(config.serial.baud, 921600);
     CHECK_NEAR(config.tracker.alpha, 1.0, 1e-12);
     CHECK_NEAR(config.tracker.beta, 0.0, 1e-12);
+    CHECK(config.calibration.enabled);
+    CHECK_EQ(config.calibration.file, std::string("calib/my.yml"));
+    CHECK_EQ(config.calibration.boardCols, 7);
+    CHECK_EQ(config.calibration.boardRows, 5);
+    CHECK_NEAR(config.calibration.squareMm, 25.0, 1e-12);
+    CHECK_EQ(config.calibration.minImages, 12);
 }
 
 TEST_CASE(config_invalid_values_are_rejected) {
@@ -332,6 +347,13 @@ TEST_CASE(config_invalid_values_are_rejected) {
         "[serial]\nbaud = 0\n",
         "[serial]\nwrite_timeout_s = 0.0\n",
         "[serial]\nport = \"\"\n",
+        "[calibration]\nboard_cols = 1\n",
+        "[calibration]\nboard_rows = 30\n",
+        "[calibration]\nsquare_mm = 0.0\n",
+        "[calibration]\nmin_images = 2\n",
+        "[calibration]\nfile = \"\"\n",
+        "[calibration]\nenabled = \"yes\"\n",
+        "[calibration]\nunknown = 1\n",
         "[camera\nwidth = 640\n",
         "[camera]\nwidth = 640\nwidth = 320\n",
         "mystery = [1, 2]\n",

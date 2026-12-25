@@ -47,3 +47,14 @@ enabled = true
 port = "/dev/serial0"
 baud = 115200
 write_timeout_s = 0.05
+
+[calibration]
+# 主程序启动时自动加载 file 指定的标定文件并做去畸变；文件不存在时会警告并退回原始画面。
+# 若标定文件存在但格式错误或分辨率不匹配，程序会直接报错退出，避免静默使用错误参数。
+enabled = true
+file = "camera.yml"
+# 现有棋盘格纸：内角点 9 列 x 6 行（不是方格数）。方格边长请用尺子实测后修改。
+board_cols = 9
+board_rows = 6
+square_mm = 19.7359
+min_images = 8

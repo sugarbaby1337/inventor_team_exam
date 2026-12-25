@@ -13,7 +13,7 @@ if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs videoio highgui calib3d)
 
 add_library(rmv_core STATIC
   src/config.cpp
@@ -26,6 +26,7 @@ add_library(rmv_core STATIC
   src/camera.cpp
   src/serial_port.cpp
   src/cli.cpp
+  src/calibration.cpp
 )
 target_include_directories(rmv_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -48,6 +49,9 @@ endif()
 add_executable(rm-vision-cpp src/main.cpp)
 target_link_libraries(rm-vision-cpp PRIVATE rmv_core)
 
+add_executable(calib tools/calib.cpp)
+target_link_libraries(calib PRIVATE rmv_core)
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/config.toml
                ${CMAKE_CURRENT_BINARY_DIR}/config.toml COPYONLY)
 
@@ -64,6 +68,7 @@ if(RMV_BUILD_TESTS)
     tests/test_detector_tracker.cpp
     tests/test_pipeline_camera.cpp
     tests/test_cli.cpp
+    tests/test_calibration.cpp
   )
   target_link_libraries(rmv_tests PRIVATE rmv_core)
   target_include_directories(rmv_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

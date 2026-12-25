@@ -70,12 +70,23 @@ struct SerialConfig {
     double writeTimeoutS = 0.05;
 };
 
+struct CalibrationConfig {
+    bool enabled = true;
+    std::string file = "camera.yml";
+    // Existing paper board: 9x6 inner corners and a measured 19.7359 mm square.
+    int boardCols = 9;
+    int boardRows = 6;
+    double squareMm = 19.7359;
+    int minImages = 8;
+};
+
 struct AppConfig {
     Color targetColor = Color::Red;
     CameraConfig camera;
     DetectorConfig detector;
     TrackerConfig tracker;
     SerialConfig serial;
+    CalibrationConfig calibration;
 };
 
 AppConfig defaultConfig();

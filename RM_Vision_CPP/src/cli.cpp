@@ -21,6 +21,7 @@
 #include <opencv2/videoio.hpp>
 
 #include "rmv/camera.hpp"
+#include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
 #include "rmv/overlay.hpp"
 #include "rmv/pipeline.hpp"
@@ -85,6 +86,8 @@ struct CliOptions {
     int maxFrames = 0;
     bool printTelemetry = false;
     std::string logLevel = "INFO";
+    std::optional<std::string> calibration;
+    bool noCalibration = false;
 };
 
 const char* kUsage =
@@ -99,6 +102,8 @@ const char* kUsage =
     "  --record VIDEO         录制带标注的视频（.avi 用 MJPG，其余用 mp4v）\n"
     "  --max-frames N         处理 N 帧后退出；0 表示不限制\n"
     "  --print-telemetry      逐帧打印 AIM 遥测\n"
+    "  --calibration PATH     指定 camera.yml；覆盖 [calibration] file 并启用去畸变\n"
+    "  --no-calibration       本次运行关闭去畸变，直接使用原始摄像头画面\n"
     "  --log-level LEVEL      DEBUG / INFO / WARNING / ERROR\n"
     "  -h, --help             显示本帮助\n";
 
@@ -159,6 +164,16 @@ CliOptions parseOptions(const std::vector<std::string>& args) {
             options.maxFrames = parseInteger(takeValue(args, i, arg), arg);
         } else if (arg == "--print-telemetry") {
             options.printTelemetry = true;
+        } else if (arg == "--calibration") {
+            if (options.noCalibration) {
+                throw CliError("--calibration 与 --no-calibration 不能同时使用");
+            }
+            options.calibration = takeValue(args, i, arg);
+        } else if (arg == "--no-calibration") {
+            if (options.calibration.has_value()) {
+                throw CliError("--calibration 与 --no-calibration 不能同时使用");
+            }
+            options.noCalibration = true;
         } else if (arg == "--log-level") {
             options.logLevel = takeValue(args, i, arg);
             if (options.logLevel != "DEBUG" && options.logLevel != "INFO" &&
@@ -194,6 +209,12 @@ AppConfig runtimeConfig(const CliOptions& options) {
     }
     if (options.maxFrames < 0) {
         throw ConfigError("--max-frames 不能为负数");
+    }
+    if (options.noCalibration) {
+        config.calibration.enabled = false;
+    } else if (options.calibration.has_value()) {
+        config.calibration.enabled = true;
+        config.calibration.file = *options.calibration;
     }
     return validateConfig(std::move(config));
 }
@@ -234,6 +255,30 @@ private:
 
 int runCliImpl(const CliOptions& options) {
     const AppConfig config = runtimeConfig(options);
+    std::optional<Undistorter> undistorter;
+    if (config.calibration.enabled) {
+        const std::filesystem::path calibrationPath(config.calibration.file);
+        std::error_code existsError;
+        const bool exists = std::filesystem::is_regular_file(calibrationPath, existsError);
+        if (exists) {
+            CameraCalibration calibration = loadCameraCalibration(calibrationPath);
+            std::ostringstream info;
+            info << "标定: 已加载 " << calibrationPath.string() << " (" << calibration.imageWidth
+                 << "x" << calibration.imageHeight << ", RMS=" << std::fixed
+                 << std::setprecision(3) << calibration.rms << " px, fx="
+                 << calibration.cameraMatrix.at<double>(0, 0) << ")，已启用去畸变";
+            logMessage(LogLevel::Info, info.str());
+            undistorter.emplace(calibration);
+        } else if (options.calibration.has_value()) {
+            throw CalibrationError("找不到 --calibration 指定的标定文件: " +
+                                   calibrationPath.string());
+        } else {
+            logMessage(LogLevel::Warning,
+                       "未找到标定文件 " + calibrationPath.string() +
+                           "，将使用未去畸变画面；运行 ./build/calib calib <图片目录> 生成 camera.yml，"
+                           "或用 --no-calibration 显式关闭标定");
+        }
+    }
     std::unique_ptr<CameraSource> source = createCameraSource(config.camera.source, config.camera);
     std::unique_ptr<SerialLink> link;
     if (config.serial.enabled) {
@@ -256,7 +301,8 @@ int runCliImpl(const CliOptions& options) {
                    " serial=" +
                    (link ? config.serial.port + "@" + std::to_string(config.serial.baud)
                          : std::string("disabled")) +
-                   " display=" + (displayEnabled ? "on" : "off"));
+                   " display=" + (displayEnabled ? "on" : "off") +
+                   " calibration=" + (undistorter.has_value() ? "on" : "off"));
 
     const double started = steadySeconds();
     int processed = 0;
@@ -270,6 +316,9 @@ int runCliImpl(const CliOptions& options) {
             std::optional<Frame> frame = source->read();
             if (!frame.has_value()) {
                 break;
+            }
+            if (undistorter.has_value()) {
+                frame->image = undistorter->apply(frame->image);
             }
             if (link) {
                 const std::vector<std::uint8_t> received = link->readAvailable();
@@ -417,6 +466,9 @@ int runCli(const std::vector<std::string>& args) {
         return runCliImpl(options);
     } catch (const ConfigError& error) {
         logMessage(LogLevel::Error, std::string("配置错误: ") + error.what());
+        return 2;
+    } catch (const CalibrationError& error) {
+        logMessage(LogLevel::Error, std::string("标定错误: ") + error.what());
         return 2;
     } catch (const CameraError& error) {
         logMessage(LogLevel::Error, error.what());
