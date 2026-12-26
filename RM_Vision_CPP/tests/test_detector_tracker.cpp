@@ -186,6 +186,21 @@ TEST_CASE(detector_tilted_armor_within_and_beyond_limit) {
     CHECK(detector.detect(scene({extreme})).armors.empty());
 }
 
+TEST_CASE(detector_accepts_wide_perspective_bar_pair) {
+    ArmorDetector detector;
+    cv::Mat wide = blank();
+    // minAreaRect is 46 px tall after thresholding; distance 180 / 46 ~= 3.91.
+    // Old 3.80 max_spacing_ratio rejected this real-perspective geometry.
+    drawBars(wide, {250, 430});
+    const DetectionResult result = detector.detect(wide);
+    CHECK_EQ(result.bars.size(), std::size_t{2});
+    CHECK_EQ(result.armors.size(), std::size_t{1});
+    if (!result.armors.empty()) {
+        CHECK_NEAR(result.armors[0].cx, 340.0, 1.5);
+        CHECK(result.armors[0].confidence > 0.8);
+    }
+}
+
 TEST_CASE(detector_small_large_and_wide_armors) {
     ArmorDetector detector;
     std::vector<ArmorSpec> cases;

@@ -10,7 +10,7 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
 > 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 65 个测试
-> 用例、2759 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
+> 用例、2763 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
 > 上完成标定、实时采集、亮度阈值识别与 run.sh 生命周期实测。真实装甲板识别率、闭环
 > 误差和长时间稳定性仍必须按 [实机调参与验收](docs/TUNING.md) 自行测量；合成数字
 > 不能当作 95% 命中率或闭环误差的证明。优化前后的对照见 [性能优化记录](docs/OPTIMIZATION.md)。
@@ -252,7 +252,7 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **65 个测试用例、2759 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **66 个测试用例、2763 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
 标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退、曝光配置/CSI `--ev`
