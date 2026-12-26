@@ -235,6 +235,12 @@ void CsiMjpegSource::startProcess() {
         ::close(pipeFd[0]);
         ::dup2(pipeFd[1], STDOUT_FILENO);
         ::close(pipeFd[1]);
+        // The parent may read keys from the terminal; rpicam-vid must not compete for stdin.
+        const int devnull = ::open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDIN_FILENO);
+            if (devnull > STDIN_FILENO) ::close(devnull);
+        }
         std::vector<char*> argv;
         argv.reserve(args.size() + 1);
         for (const auto& arg : args) {

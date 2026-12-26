@@ -22,6 +22,11 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
+#ifdef __linux__
+#include <termios.h>
+#include <unistd.h>
+#endif
+
 #include "rmv/camera.hpp"
 #include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
@@ -39,6 +44,57 @@ LogLevel gLogLevel = LogLevel::Info;
 volatile std::sig_atomic_t gStopRequested = 0;
 
 void onSignal(int) { gStopRequested = 1; }
+
+#ifdef __linux__
+class TerminalKeyboard {
+public:
+    TerminalKeyboard() = default;
+    ~TerminalKeyboard() { restore(); }
+    TerminalKeyboard(const TerminalKeyboard&) = delete;
+    TerminalKeyboard& operator=(const TerminalKeyboard&) = delete;
+
+    void enable() {
+        if (::isatty(STDIN_FILENO) == 0) return;
+        if (::tcgetattr(STDIN_FILENO, &original_) != 0) return;
+        termios raw = original_;
+        raw.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO));
+        raw.c_cc[VMIN] = 0;
+        raw.c_cc[VTIME] = 0;
+        if (::tcsetattr(STDIN_FILENO, TCSANOW, &raw) == 0) {
+            enabled_ = true;
+        }
+    }
+
+    bool enabled() const { return enabled_; }
+
+    // Returns -1 when no character is available. ISIG stays enabled so Ctrl+C still
+    // delivers SIGINT and the normal cleanup path restores the terminal settings.
+    int poll() {
+        if (!enabled_) return -1;
+        unsigned char ch = 0;
+        const ssize_t count = ::read(STDIN_FILENO, &ch, 1);
+        return count == 1 ? static_cast<int>(ch) : -1;
+    }
+
+private:
+    void restore() {
+        if (enabled_) {
+            ::tcsetattr(STDIN_FILENO, TCSANOW, &original_);
+            enabled_ = false;
+        }
+    }
+
+    termios original_{};
+    bool enabled_ = false;
+};
+#else
+class TerminalKeyboard {
+public:
+    void enable() {}
+    bool enabled() const { return false; }
+    int poll() { return -1; }
+};
+#endif
 
 struct ExposureSliderState {
     int* value = nullptr;
@@ -381,9 +437,42 @@ int runCliImpl(const CliOptions& options) {
     int processed = 0;
     bool hadResult = false;
     TrackingState lastState = TrackingState::Searching;
+    TerminalKeyboard terminalKeys;
+    terminalKeys.enable();
+    if (terminalKeys.enabled()) {
+        logMessage(LogLevel::Info,
+                   "终端按键已启用: q/Q=退出，r/R=红色，b/B=蓝色（鼠标仍需点击预览窗口操作）");
+    }
+    auto handleKey = [&](int key) -> bool {
+        if (key == 'q' || key == 'Q' || key == 27) {
+            return true;
+        }
+        if (key == 'r' || key == 'R' || key == 'b' || key == 'B') {
+            const Color requested =
+                (key == 'r' || key == 'R') ? Color::Red : Color::Blue;
+            const bool changed = pipeline.setColor(requested);
+            logMessage(LogLevel::Info,
+                       std::string("键盘切换颜色 -> ") + colorLabel(requested) +
+                           (changed ? "" : "（未变化）"));
+        }
+        return false;
+    };
     try {
         for (;;) {
             if (gStopRequested != 0) {
+                break;
+            }
+            bool quitFromTerminal = false;
+            for (;;) {
+                const int terminalKey = terminalKeys.poll();
+                if (terminalKey < 0) break;
+                if (handleKey(terminalKey)) {
+                    quitFromTerminal = true;
+                    break;
+                }
+            }
+            if (quitFromTerminal) {
+                ++processed;
                 break;
             }
             std::optional<Frame> frame = source->read();
@@ -500,16 +589,9 @@ int runCliImpl(const CliOptions& options) {
                                    "拖动停止约 0.35 秒后应用（CSI 相机）");
                     }
                     const int key = cv::waitKey(1) & 0xFF;
-                    if (key == 'q' || key == 27) {
+                    if (handleKey(key)) {
                         ++processed;
                         break;
-                    }
-                    if (key == 'r' || key == 'b') {
-                        const Color requested = key == 'r' ? Color::Red : Color::Blue;
-                        const bool changed = pipeline.setColor(requested);
-                        logMessage(LogLevel::Info,
-                                   std::string("键盘切换颜色 -> ") + colorLabel(requested) +
-                                       (changed ? "" : "（未变化）"));
                     }
                     if (exposureSliderCreated && exposureSliderPos != observedExposureSlider) {
                         observedExposureSlider = exposureSliderPos;
