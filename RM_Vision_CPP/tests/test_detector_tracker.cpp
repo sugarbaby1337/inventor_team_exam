@@ -4,12 +4,14 @@
 #include <vector>
 
 #include <opencv2/imgproc.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 #include "rmv/config.hpp"
 #include "rmv/detector.hpp"
 #include "rmv/synthetic.hpp"
 #include "rmv/tracker.hpp"
 #include "test_framework.hpp"
+#include "test_util.hpp"
 
 using namespace rmv;
 
@@ -272,6 +274,24 @@ TEST_CASE(detector_bright_white_distractors_fail_contour_color_check) {
     const DetectionResult mixedResult = detector.detect(mixed);
     CHECK_EQ(mixedResult.bars.size(), std::size_t{2});
     CHECK_EQ(mixedResult.armors.size(), std::size_t{1});
+}
+
+TEST_CASE(detector_real_armor_sample_with_overexposed_red_cores) {
+    const cv::Mat image = cv::imread(
+        (rmvtest::sourceDir() / "tests" / "fixtures" / "rm_auto_aim_sample_red.png").string(),
+        cv::IMREAD_COLOR);
+    CHECK(!image.empty());
+    if (image.empty()) return;
+    ArmorDetector detector(DetectorConfig{}, Color::Red);
+    const DetectionResult result = detector.detect(image);
+    CHECK_EQ(result.bars.size(), std::size_t{2});
+    CHECK_EQ(result.armors.size(), std::size_t{1});
+    if (!result.armors.empty()) {
+        CHECK_NEAR(result.armors[0].cx, 165.2, 3.0);
+        CHECK_NEAR(result.armors[0].cy, 96.0, 3.0);
+        CHECK_NEAR(result.armors[0].width, 244.0, 12.0);
+        CHECK_NEAR(result.armors[0].height, 97.0, 8.0);
+    }
 }
 
 TEST_CASE(detector_invalid_images_throw) {

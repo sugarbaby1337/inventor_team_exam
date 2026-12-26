@@ -20,6 +20,8 @@ red_hue_ranges = [[0, 12], [168, 179]]
 blue_hue_ranges = [[95, 135]]
 min_saturation = 100
 min_value = 110
+# 灯条轮廓内至少 20% 像素满足色相/饱和度/亮度阈值；灯条过曝变白时仍可靠边缘颜色保留
+min_color_fraction = 0.20
 min_bar_area = 24.0
 min_bar_height = 12.0
 min_bar_aspect = 1.8

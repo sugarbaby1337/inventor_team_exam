@@ -36,6 +36,10 @@ struct DetectorConfig {
     std::vector<HueRange> blueHueRanges{{95, 135}};
     int minSaturation = 100;
     int minValue = 110;
+    // Minimum fraction of pixels inside a brightness candidate contour that must satisfy
+    // the HSV colour range. Overexposed LED cores can lower the mean saturation, so a
+    // per-pixel fraction is more robust than checking only the contour's average colour.
+    double minColorFraction = 0.20;
     double minBarArea = 24.0;
     double minBarHeight = 12.0;
     double minBarAspect = 1.8;

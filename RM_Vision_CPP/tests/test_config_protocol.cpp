@@ -264,6 +264,7 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_EQ(config.detector.redHueRanges.size(), std::size_t{2});
     CHECK_EQ(config.detector.redHueRanges[0].low, 0);
     CHECK_EQ(config.detector.redHueRanges[0].high, 12);
+    CHECK_NEAR(config.detector.minColorFraction, 0.20, 1e-12);
     CHECK_NEAR(config.detector.maxCenterYDiffRatio, 1.0, 1e-12);
     CHECK_NEAR(config.tracker.alpha, 0.55, 1e-12);
     CHECK_EQ(config.serial.port, std::string("/dev/serial0"));
@@ -329,6 +330,8 @@ TEST_CASE(config_invalid_values_are_rejected) {
         "[detector]\nblue_hue_ranges = [[0, 180]]\n",
         "[detector]\nblue_hue_ranges = []\n",
         "[detector]\nmin_value = 256\n",
+        "[detector]\nmin_color_fraction = 1.1\n",
+        "[detector]\nmin_color_fraction = -0.1\n",
         "[detector]\nmin_saturation = 256\n",
         "[detector]\nmorph_kernel = 4\n",
         "[detector]\nmorph_kernel = 2\n",

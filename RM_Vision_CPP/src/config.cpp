@@ -417,6 +417,9 @@ AppConfig validateConfig(AppConfig config) {
                     "[detector] min_saturation 必须在 0..255");
     expectCondition(0 <= det.minValue && det.minValue <= 255,
                     "[detector] min_value 必须在 0..255");
+    expectCondition(std::isfinite(det.minColorFraction) && det.minColorFraction >= 0.0 &&
+                        det.minColorFraction <= 1.0,
+                    "[detector] min_color_fraction 必须在 [0, 1]");
     for (const double number : {det.minBarArea, det.minBarHeight, det.minBarAspect,
                                 det.maxBarAspect, det.maxBarTiltDeg}) {
         expectCondition(std::isfinite(number) && number > 0.0, "[detector] 灯条尺寸/角度参数必须大于 0");
@@ -542,6 +545,7 @@ AppConfig loadConfig(const std::filesystem::path& path) {
         requireTableKeys(
             table,
             {"red_hue_ranges", "blue_hue_ranges", "min_saturation", "min_value",
+             "min_color_fraction",
              "min_bar_area", "min_bar_height", "min_bar_aspect", "max_bar_aspect",
              "max_bar_tilt_deg", "min_bar_fill", "morph_kernel", "min_height_ratio",
              "max_tilt_diff_deg", "max_center_y_diff_ratio", "min_spacing_ratio",
@@ -557,6 +561,9 @@ AppConfig loadConfig(const std::filesystem::path& path) {
         }
         if (const auto* v = findValue(table, "min_saturation")) det.minSaturation = asInt(*v, "[detector] min_saturation");
         if (const auto* v = findValue(table, "min_value")) det.minValue = asInt(*v, "[detector] min_value");
+        if (const auto* v = findValue(table, "min_color_fraction")) {
+            det.minColorFraction = asNumber(*v, "[detector] min_color_fraction");
+        }
         if (const auto* v = findValue(table, "min_bar_area")) det.minBarArea = asNumber(*v, "[detector] min_bar_area");
         if (const auto* v = findValue(table, "min_bar_height")) det.minBarHeight = asNumber(*v, "[detector] min_bar_height");
         if (const auto* v = findValue(table, "min_bar_aspect")) det.minBarAspect = asNumber(*v, "[detector] min_bar_aspect");

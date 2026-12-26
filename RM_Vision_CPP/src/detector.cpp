@@ -30,9 +30,29 @@ double boxIou(const ArmorDetection& left, const ArmorDetection& right) {
     return unionArea > kEps ? intersection / unionArea : 0.0;
 }
 
-bool matchesHueColor(const std::vector<HueRange>& ranges, int hue) {
+bool meanColorMatchesHsv(const DetectorConfig& config, Color color, const cv::Scalar& mean) {
+    const double b = mean[0], g = mean[1], r = mean[2];
+    const double maxValue = std::max({b, g, r});
+    const double minValue = std::min({b, g, r});
+    if (maxValue <= 0.0 || maxValue < config.minValue) return false;
+    const double delta = maxValue - minValue;
+    const double saturation = 255.0 * delta / maxValue;
+    if (saturation < config.minSaturation) return false;
+    double hue = 0.0;
+    if (delta > 0.0) {
+        if (maxValue == r) {
+            hue = 60.0 * std::fmod((g - b) / delta, 6.0);
+        } else if (maxValue == g) {
+            hue = 60.0 * ((b - r) / delta + 2.0);
+        } else {
+            hue = 60.0 * ((r - g) / delta + 4.0);
+        }
+        hue = std::fmod(hue + 360.0, 360.0) / 2.0;
+    }
+    const int hueOpenCv = static_cast<int>(std::lround(hue)) % 180;
+    const auto& ranges = color == Color::Red ? config.redHueRanges : config.blueHueRanges;
     for (const HueRange& range : ranges) {
-        if (hue >= range.low && hue <= range.high) return true;
+        if (hueOpenCv >= range.low && hueOpenCv <= range.high) return true;
     }
     return false;
 }
@@ -73,27 +93,31 @@ bool ArmorDetector::contourHasColor(const cv::Mat& bgr, const std::vector<cv::Po
     cv::drawContours(localMask, oneContour, -1, cv::Scalar(255), cv::FILLED, cv::LINE_8,
                      cv::noArray(), 0, cv::Point(-roi.x, -roi.y));
     const cv::Scalar mean = cv::mean(bgr(roi), localMask);
-    const double b = mean[0], g = mean[1], r = mean[2];
-    const double maxValue = std::max({b, g, r});
-    const double minValue = std::min({b, g, r});
-    if (maxValue <= 0.0 || maxValue < config_.minValue) return false;
-    const double delta = maxValue - minValue;
-    const double saturation = 255.0 * delta / maxValue;
-    if (saturation < config_.minSaturation) return false;
-    double hue = 0.0;
-    if (delta > 0.0) {
-        if (maxValue == r) {
-            hue = 60.0 * std::fmod((g - b) / delta, 6.0);
-        } else if (maxValue == g) {
-            hue = 60.0 * ((b - r) / delta + 2.0);
-        } else {
-            hue = 60.0 * ((r - g) / delta + 4.0);
-        }
-        hue = std::fmod(hue + 360.0, 360.0) / 2.0;
-    }
-    const int hueOpenCv = static_cast<int>(std::lround(hue)) % 180;
+    if (meanColorMatchesHsv(config_, color, mean)) return true;
+    // Overexposed LED cores (e.g. pink/white center with red halo) can lower the mean
+    // saturation slightly below min_saturation even though many contour pixels still match.
+    // Only pay for the per-pixel HSV fallback when the mean is at least half-saturated;
+    // plain white backgrounds/gray reflections are cheaply rejected by the mean gate.
+    const double meanMax = std::max({mean[0], mean[1], mean[2]});
+    const double meanMin = std::min({mean[0], mean[1], mean[2]});
+    const double meanSat = meanMax > 0.0 ? 255.0 * (meanMax - meanMin) / meanMax : 0.0;
+    if (meanMax < config_.minValue || meanSat < 0.5 * config_.minSaturation) return false;
+    cv::Mat hsvRoi;
+    cv::cvtColor(bgr(roi), hsvRoi, cv::COLOR_BGR2HSV);
     const auto& ranges = color == Color::Red ? config_.redHueRanges : config_.blueHueRanges;
-    return matchesHueColor(ranges, hueOpenCv);
+    cv::Mat matched = cv::Mat::zeros(roi.size(), CV_8UC1);
+    for (const HueRange& range : ranges) {
+        cv::Mat part;
+        cv::inRange(hsvRoi, cv::Scalar(range.low, config_.minSaturation, config_.minValue),
+                    cv::Scalar(range.high, 255, 255), part);
+        cv::bitwise_or(matched, part, matched);
+    }
+    cv::bitwise_and(matched, localMask, matched);
+    const int matchedCount = cv::countNonZero(matched);
+    const int totalCount = cv::countNonZero(localMask);
+    return matchedCount > 0 && totalCount > 0 &&
+           static_cast<double>(matchedCount) / static_cast<double>(totalCount) >=
+               config_.minColorFraction;
 }
 
 std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& bgr, const cv::Mat& mask,
