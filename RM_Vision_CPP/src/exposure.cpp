@@ -26,4 +26,26 @@ std::string formatExposureEv(double ev) {
     return out.str();
 }
 
+ExposureSliderBounds exposureSliderBounds(int imageWidth, int imageHeight) {
+    ExposureSliderBounds bounds;
+    const int margin = std::max(24, imageWidth / 4);
+    bounds.x0 = margin;
+    bounds.x1 = std::max(bounds.x0 + 1, imageWidth - margin);
+    // Keep the slider band above the bottom runtime label (which sits at height-12).
+    bounds.y = std::max(24, imageHeight - 68);
+    bounds.hitTop = bounds.y - 18;
+    bounds.hitBottom = bounds.y + 18;
+    return bounds;
+}
+
+int exposureSliderValueAtX(int x, int x0, int x1) {
+    if (x1 <= x0) return kExposureSliderCenterPos;
+    const double ratio =
+        static_cast<double>(std::max(x0, std::min(x1, x)) - x0) /
+        static_cast<double>(x1 - x0);
+    return std::max(kExposureSliderMinPos,
+                    std::min(kExposureSliderMaxPos,
+                             static_cast<int>(std::lround(ratio * kExposureSliderMaxPos))));
+}
+
 }  // namespace rmv

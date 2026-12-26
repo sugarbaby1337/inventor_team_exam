@@ -19,6 +19,7 @@
 
 #include <opencv2/core.hpp>
 #include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
 #include "rmv/camera.hpp"
@@ -38,6 +39,55 @@ LogLevel gLogLevel = LogLevel::Info;
 volatile std::sig_atomic_t gStopRequested = 0;
 
 void onSignal(int) { gStopRequested = 1; }
+
+struct ExposureSliderState {
+    int* value = nullptr;
+    int width = 0;
+    int height = 0;
+    bool dragging = false;
+};
+
+void drawExposureSlider(cv::Mat& image, int position) {
+    const ExposureSliderBounds bounds = exposureSliderBounds(image.cols, image.rows);
+    cv::rectangle(image,
+                  cv::Rect(bounds.x0 - 16, bounds.hitTop, bounds.x1 - bounds.x0 + 32,
+                           bounds.hitBottom - bounds.hitTop),
+                  cv::Scalar(15, 18, 22), cv::FILLED);
+    cv::putText(image, "EXPOSURE  -3.0 EV  ..  +3.0 EV", cv::Point(bounds.x0, bounds.y - 12),
+                cv::FONT_HERSHEY_SIMPLEX, 0.36, cv::Scalar(220, 225, 230), 1, cv::LINE_AA);
+    cv::line(image, cv::Point(bounds.x0, bounds.y), cv::Point(bounds.x1, bounds.y),
+             cv::Scalar(160, 170, 180), 3, cv::LINE_AA);
+    const int knobX =
+        bounds.x0 + static_cast<int>(std::lround(
+                         static_cast<double>(position) / kExposureSliderMaxPos *
+                         static_cast<double>(bounds.x1 - bounds.x0)));
+    cv::circle(image, cv::Point(knobX, bounds.y), 8, cv::Scalar(80, 235, 120), cv::FILLED,
+               cv::LINE_AA);
+    cv::circle(image, cv::Point(knobX, bounds.y), 9, cv::Scalar(235, 245, 235), 1, cv::LINE_AA);
+}
+
+void onExposureSliderMouse(int event, int x, int y, int flags, void* userdata) {
+    auto* state = static_cast<ExposureSliderState*>(userdata);
+    if (state == nullptr || state->value == nullptr || state->width <= 0 || state->height <= 0) {
+        return;
+    }
+    const ExposureSliderBounds bounds = exposureSliderBounds(state->width, state->height);
+    if (event == cv::EVENT_LBUTTONDOWN) {
+        if (y >= bounds.hitTop && y <= bounds.hitBottom) {
+            state->dragging = true;
+            *state->value = exposureSliderValueAtX(x, bounds.x0, bounds.x1);
+        }
+    } else if (event == cv::EVENT_MOUSEMOVE && state->dragging) {
+        if ((flags & cv::EVENT_FLAG_LBUTTON) != 0) {
+            *state->value = exposureSliderValueAtX(x, bounds.x0, bounds.x1);
+        } else {
+            state->dragging = false;
+        }
+    } else if (event == cv::EVENT_LBUTTONUP && state->dragging) {
+        *state->value = exposureSliderValueAtX(x, bounds.x0, bounds.x1);
+        state->dragging = false;
+    }
+}
 
 const char* levelName(LogLevel level) {
     switch (level) {
@@ -308,6 +358,11 @@ int runCliImpl(const CliOptions& options) {
     int observedExposureSlider = exposureSliderPos;
     bool exposureChangePending = false;
     std::chrono::steady_clock::time_point exposureChangedAt{};
+    ExposureSliderState exposureMouseState;
+    exposureMouseState.value = &exposureSliderPos;
+#ifdef __linux__
+    bool windowPositioned = false;
+#endif
     gStopRequested = 0;
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -416,14 +471,33 @@ int runCliImpl(const CliOptions& options) {
             }
             if (displayEnabled && canvas.has_value()) {
                 try {
+                    if (exposureControlAvailable) {
+                        exposureMouseState.width = canvas->cols;
+                        exposureMouseState.height = canvas->rows;
+                        drawExposureSlider(*canvas, exposureSliderPos);
+                    }
                     cv::imshow("RM Vision", *canvas);
+#ifdef __linux__
+                    if (!windowPositioned) {
+                        // On the Pi desktop the window manager can place a new 640x480 window
+                        // too low on a 646-pixel-high screen, hiding the bottom exposure band.
+                        // Move it to a safe top-left position once so the slider is clickable.
+                        cv::moveWindow("RM Vision", 20, 50);
+                        windowPositioned = true;
+                    }
+#endif
                     if (exposureControlAvailable && !exposureSliderCreated) {
-                        cv::createTrackbar("Exposure EV x0.1", "RM Vision", &exposureSliderPos,
-                                           kExposureSliderMaxPos, nullptr, nullptr);
+                        // Draw the slider into the image and use a mouse callback instead of
+                        // cv::createTrackbar. OpenCV's Qt trackbar is a QSlider that takes
+                        // keyboard focus (Qt::StrongFocus), so after adding it q/r/b and ESC
+                        // no longer reach the window's key handler. The in-image slider keeps
+                        // keyboard events working while still allowing mouse dragging.
+                        cv::setMouseCallback("RM Vision", onExposureSliderMouse, &exposureMouseState);
                         exposureSliderCreated = true;
                         observedExposureSlider = exposureSliderPos;
                         logMessage(LogLevel::Info,
-                                   "曝光滑块已启用: -3.0..+3.0 EV，拖动停止约 0.35 秒后应用（CSI 相机）");
+                                   "曝光滑块已启用（画面底部，用鼠标拖动）: -3.0..+3.0 EV，"
+                                   "拖动停止约 0.35 秒后应用（CSI 相机）");
                     }
                     const int key = cv::waitKey(1) & 0xFF;
                     if (key == 'q' || key == 27) {
@@ -460,8 +534,6 @@ int runCliImpl(const CliOptions& options) {
                             exposureChangePending = false;
                             exposureSliderPos = appliedExposureSlider;
                             observedExposureSlider = appliedExposureSlider;
-                            cv::setTrackbarPos("Exposure EV x0.1", "RM Vision",
-                                               appliedExposureSlider);
                             logMessage(LogLevel::Warning,
                                        std::string("曝光调整失败，已恢复原曝光: ") +
                                            exposureError.what());

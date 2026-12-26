@@ -73,3 +73,19 @@ TEST_CASE(exposure_ev_display_text_and_source_capability) {
     CHECK(!dummySource.supportsExposureEv());
     CHECK_THROWS_AS(dummySource.setExposureEv(1.0), CameraError);
 }
+
+TEST_CASE(exposure_mouse_slider_geometry_and_mapping) {
+    const ExposureSliderBounds bounds = exposureSliderBounds(640, 480);
+    CHECK_EQ(bounds.x0, 160);
+    CHECK_EQ(bounds.x1, 480);
+    CHECK_EQ(bounds.y, 412);
+    CHECK(bounds.hitBottom < 480 - 24);  // band is above the bottom runtime label
+    CHECK_EQ(exposureSliderValueAtX(bounds.x0, bounds.x0, bounds.x1), 0);
+    CHECK_EQ(exposureSliderValueAtX(bounds.x1, bounds.x0, bounds.x1), 60);
+    CHECK_EQ(exposureSliderValueAtX((bounds.x0 + bounds.x1) / 2, bounds.x0, bounds.x1), 30);
+    CHECK_EQ(exposureSliderValueAtX(bounds.x0 - 100, bounds.x0, bounds.x1), 0);
+    CHECK_EQ(exposureSliderValueAtX(bounds.x1 + 100, bounds.x0, bounds.x1), 60);
+    const ExposureSliderBounds tiny = exposureSliderBounds(80, 60);
+    CHECK(tiny.x1 > tiny.x0);
+    CHECK(tiny.hitBottom - tiny.hitTop == 36);
+}
