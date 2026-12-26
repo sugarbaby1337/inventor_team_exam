@@ -8,7 +8,7 @@ false valid on occluded frames: 0
 nonzero fields on invalid frames: 0
 localisation error px: mean=2.21 p95=7.95 max=9.40
 10% frame width limit: 64.00 px
-host processing: mean=0.59 ms p95=1.54 ms
+host processing: mean=0.43 ms p95=1.39 ms
 ROI-used detections: 220/240
-host throughput (incl. rendering): 213.7 fps
+host throughput (incl. rendering): 228.4 fps
 checks: ALL PASS

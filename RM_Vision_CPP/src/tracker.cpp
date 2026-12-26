@@ -43,9 +43,9 @@ std::optional<SearchRegion> TargetTracker::searchRegion(double nowS,
     // Generous around the predicted armor box, plus a small velocity-uncertainty margin.
     // If the target jumps/reappears outside this area, an empty ROI result triggers a
     // full-frame fallback in the pipeline, so recall is not traded away for speed.
-    const double halfWidth = std::max(1.6 * track_->width, 120.0) +
+    const double halfWidth = std::max(1.35 * track_->width, 96.0) +
                              std::abs(track_->vx) * 0.05;
-    const double halfHeight = std::max(1.9 * track_->height, 72.0) +
+    const double halfHeight = std::max(1.55 * track_->height, 60.0) +
                               std::abs(track_->vy) * 0.05;
     const int x0 = std::max(0, static_cast<int>(std::floor(predictedX - halfWidth)));
     const int y0 = std::max(0, static_cast<int>(std::floor(predictedY - halfHeight)));
