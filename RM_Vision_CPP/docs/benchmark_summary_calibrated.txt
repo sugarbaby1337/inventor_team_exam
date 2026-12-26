@@ -1,0 +1,14 @@
+RM Vision C++ synthetic benchmark (NOT real-camera/Pi validation)
+================================================================
+frames: 240, visible: 223, occluded: 17
+colour: RED only, wrong-colour reports: 0
+detection recall (visible): 100.00%
+tracking valid (visible): 100.00%
+false valid on occluded frames: 0
+nonzero fields on invalid frames: 0
+localisation error px: mean=2.21 p95=7.95 max=9.40
+10% frame width limit: 64.00 px
+host processing: mean=0.58 ms p95=1.53 ms
+ROI-used detections: 220/240
+host throughput (incl. rendering): 218.9 fps
+checks: ALL PASS

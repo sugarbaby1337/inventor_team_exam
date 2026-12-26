@@ -1,0 +1,18 @@
+{
+  "note": "Synthetic RGB benchmark only; not real-camera accuracy, closed-loop gimbal error, or Raspberry Pi 4 FPS.",
+  "frames": 240,
+  "visible_frames": 223,
+  "occluded_frames": 17,
+  "color": "RED",
+  "synthetic_target_speed_px_s": 250.000000,
+  "detection_recall_on_visible": 1.000000,
+  "tracking_valid_rate_on_visible": 1.000000,
+  "false_valid_on_occluded_frames": 0,
+  "invalid_frame_nonzero_fields": 0,
+  "wrong_color_reports": 0,
+  "roi_used_frames": 220,
+  "localisation_error_px": {"mean": 2.206807, "p95": 7.953331, "max": 9.403762, "limit_10pct_frame_width_px": 64.000000},
+  "localisation_error_fraction_of_frame_width": {"mean": 0.003448, "p95": 0.012427, "max": 0.014693},
+  "processing_only": {"mean_ms": 0.583252, "p95_ms": 1.531000, "throughput_fps_on_this_host": 218.886813},
+  "checks": {"recall_at_least_98pct": true, "valid_on_visible_at_least_98pct": true, "zero_false_valid_on_occluded": true, "zero_invalid_nonzero_fields": true, "zero_wrong_color_reports": true, "localisation_max_below_10pct_width": true}
+}

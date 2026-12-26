@@ -35,4 +35,6 @@ private:
     cv::Mat morphKernel_;
 };
 
+void offsetDetection(DetectionResult& result, int dx, int dy);
+
 }  // namespace rmv

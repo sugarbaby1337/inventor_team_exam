@@ -9,8 +9,8 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 根目录就是 CMake 工程；已包含源码、测试、配置、文档、固件协议参考与合成演示视频，
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
-> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 63 个测试
-> 用例、2726 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
+> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 65 个测试
+> 用例、2754 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
 > 上完成标定、实时采集、亮度阈值识别与 run.sh 生命周期实测。真实装甲板识别率、闭环
 > 误差和长时间稳定性仍必须按 [实机调参与验收](docs/TUNING.md) 自行测量；合成数字
 > 不能当作 95% 命中率或闭环误差的证明。优化前后的对照见 [性能优化记录](docs/OPTIMIZATION.md)。
@@ -130,7 +130,8 @@ cd ~/RM_Vision_CPP
 ```
 
 生成 `demo.avi`、`preview_tracking.png`、`preview_lost.png`、`metrics.json`、
-`summary.txt`。`--color blue` 可测试蓝方目标。本次开发机结果（640×480@30，
+`summary.txt`。`--color blue` 可测试蓝方目标，`--calibration camera.yml` 可让
+benchmark 同时经过真实标定去畸变。本次开发机结果（640×480@30，
 240 帧，其中 17 帧遮挡；红、蓝两种目标都通过）：
 
 | 指标 | C++ 版结果 |
@@ -142,14 +143,19 @@ cd ~/RM_Vision_CPP
 | 错误颜色上报 | 0 |
 | 跟踪中心相对合成真值误差 | 均值 2.36 px，P95 9.00 px，红/蓝最大 10.09/10.11 px |
 | 10% 画面宽上限 | 64.0 px |
-| 开发机纯处理耗时 | 红：均值 0.30 ms，P95 0.80 ms；蓝：0.28 / 0.75 ms |
-| 开发机含合成渲染吞吐 | 227.6 / 239.4 fps（红/蓝；不等于树莓派实机 FPS） |
+| 开发机纯处理耗时 | 红：均值 0.30 ms，P95 0.80 ms；蓝：0.28 / 0.79 ms |
+| 开发机含合成渲染吞吐 | 232.4 / 235.2 fps（红/蓝；不等于树莓派实机 FPS） |
 | 使用跟踪 ROI 的帧 | 220/240（其余帧为全图搜索/回退） |
 
 完整输出保存在 [`docs/benchmark_metrics.json`](docs/benchmark_metrics.json) 与
 [`docs/benchmark_summary.txt`](docs/benchmark_summary.txt)，丢失状态预览见
 [`docs/images/preview_lost.png`](docs/images/preview_lost.png)。这些数字只验证算法
 和状态机在合成图上的自洽性，不代表实机识别率、闭环指向误差或 Pi 4 帧率。
+
+带真实 `camera.yml` 的合成 benchmark（树莓派、红方）同样 100% 召回/跟踪，0
+遮挡误报，定位误差均值 **2.21 px**、P95 **7.95 px**（比未去畸变好）；处理均值
+**3.54 ms**，主要是保留了对 ROI 的局部 `remap`。整图与 ROI 去畸变的单次 microbenchmark
+为 12.44 ms 对 5.57 ms（ROI 280×210，约 19% 画面），详见优化记录。
 
 ### 3.4 相机标定与自动去畸变
 
@@ -228,7 +234,7 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **63 个测试用例、2726 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **65 个测试用例、2754 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
 标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退、曝光配置/CSI `--ev`
@@ -262,7 +268,7 @@ RM_Vision_CPP/
 ├── src/                   对应实现 + main.cpp
 ├── tools/benchmark.cpp    合成 benchmark 可执行文件
 ├── tools/calib.cpp        拍照、标定、合成自检工具（已并入 CMake）
-├── tests/                 自包含测试框架 + 63 个用例
+├── tests/                 自包含测试框架 + 65 个用例
 ├── docs/                  协议、调参、标定手册、优化记录、UART 上机补充与预览图
 ├── firmware/              C99 电控协议参考与黄金向量测试
 └── demo/                  C++ 版合成演示视频

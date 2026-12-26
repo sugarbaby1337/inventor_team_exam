@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -18,6 +19,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/videoio.hpp>
 
+#include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
 #include "rmv/overlay.hpp"
 #include "rmv/pipeline.hpp"
@@ -76,6 +78,7 @@ int main(int argc, char** argv) {
     double speedPxS = 250.0;
     bool makeVideo = true;
     rmv::Color targetColor = rmv::Color::Red;
+    std::optional<std::filesystem::path> calibrationPath;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto value = [&]() -> std::string {
@@ -90,10 +93,12 @@ int main(int argc, char** argv) {
             else if (arg == "--fps") fps = std::stod(value());
             else if (arg == "--speed-px-s") speedPxS = std::stod(value());
             else if (arg == "--color") targetColor = rmv::parseColor(value());
+            else if (arg == "--calibration") calibrationPath = value();
             else if (arg == "--no-video") makeVideo = false;
             else if (arg == "--help") {
                 std::cout << "用法: rmv_benchmark [--out DIR] [--frames N] [--width W] [--height H] "
-                             "[--fps F] [--speed-px-s V] [--color red|blue] [--no-video]\n";
+                             "[--fps F] [--speed-px-s V] [--color red|blue] "
+                             "[--calibration camera.yml] [--no-video]\n";
                 return 0;
             } else {
                 throw std::runtime_error("未知选项: " + arg);
@@ -111,6 +116,10 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(outDir);
         rmv::AppConfig config;
         config.targetColor = targetColor;
+        std::optional<rmv::Undistorter> undistorter;
+        if (calibrationPath.has_value()) {
+            undistorter.emplace(rmv::loadCameraCalibration(*calibrationPath));
+        }
         rmv::VisionPipeline pipeline(config);
         const double xMin = 175.0;
         const double xMax = 465.0;
@@ -158,7 +167,8 @@ int main(int argc, char** argv) {
             const cv::Mat image = rmv::renderScene(width, height, armors, cv::Scalar(30, 33, 38),
                                                    1.5, 1000u + static_cast<std::uint64_t>(index));
             const auto tick = std::chrono::steady_clock::now();
-            const rmv::ProcessResult result = pipeline.process(image, timestamp);
+            const rmv::ProcessResult result = pipeline.process(
+                image, timestamp, undistorter.has_value() ? &*undistorter : nullptr, false);
             if (result.detection.roiUsed) ++roiFrames;
             detectionMs.push_back(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick)

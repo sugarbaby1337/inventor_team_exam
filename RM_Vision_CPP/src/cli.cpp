@@ -488,9 +488,6 @@ int runCliImpl(const CliOptions& options) {
             if (!frame.has_value()) {
                 break;
             }
-            if (undistorter.has_value()) {
-                frame->image = undistorter->apply(frame->image);
-            }
             if (link) {
                 const std::vector<std::uint8_t> received = link->readAvailable();
                 if (!received.empty()) {
@@ -522,7 +519,18 @@ int runCliImpl(const CliOptions& options) {
                 }
             }
 
-            ProcessResult result = pipeline.process(frame->image, frame->timestampS);
+            const auto displayNow = std::chrono::steady_clock::now();
+            bool showDisplay = false;
+            if (displayEnabled) {
+                showDisplay =
+                    !lastDisplay.has_value() || displayNow - *lastDisplay >= displayPeriod;
+            }
+            // Full undistortion is only needed for a frame that will actually be drawn/recorded.
+            // Other frames stay raw and the pipeline only undistorts the tracking ROI.
+            const bool needProcessedImage = showDisplay || options.record.has_value();
+            ProcessResult result = pipeline.process(
+                frame->image, frame->timestampS,
+                undistorter.has_value() ? &*undistorter : nullptr, needProcessedImage);
             hadResult = true;
             lastState = result.telemetry.state;
             if (link) {
@@ -532,19 +540,13 @@ int runCliImpl(const CliOptions& options) {
                 std::cout << formatTelemetry(result.telemetry) << '\n' << std::flush;
             }
             const double measuredFps = rate.update();
-            const auto displayNow = std::chrono::steady_clock::now();
-            bool showDisplay = false;
-            if (displayEnabled) {
-                showDisplay =
-                    !lastDisplay.has_value() || displayNow - *lastDisplay >= displayPeriod;
-            }
             std::optional<cv::Mat> canvas;
             if (showDisplay || options.record.has_value()) {
                 const std::string exposureText =
                     exposureControlAvailable
                         ? formatExposureEv(exposureSliderToEv(exposureSliderPos))
                         : std::string();
-                canvas = annotateFrame(frame->image, result.detection, result.track,
+                canvas = annotateFrame(result.processedImage, result.detection, result.track,
                                        pipeline.color(), measuredFps, result.elapsedMs,
                                        exposureText);
             }

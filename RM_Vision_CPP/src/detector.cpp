@@ -317,20 +317,24 @@ DetectionResult ArmorDetector::detectInRoi(const cv::Mat& bgr, const cv::Rect& r
     const cv::Rect clipped = roi & cv::Rect(0, 0, bgr.cols, bgr.rows);
     if (clipped.empty()) return DetectionResult{};
     DetectionResult result = detect(bgr(clipped));
-    for (LightBar& bar : result.bars) {
-        bar.cx += static_cast<double>(clipped.x);
-        bar.cy += static_cast<double>(clipped.y);
-    }
-    for (ArmorDetection& armor : result.armors) {
-        armor.cx += static_cast<double>(clipped.x);
-        armor.cy += static_cast<double>(clipped.y);
-        armor.leftBar.cx += static_cast<double>(clipped.x);
-        armor.leftBar.cy += static_cast<double>(clipped.y);
-        armor.rightBar.cx += static_cast<double>(clipped.x);
-        armor.rightBar.cy += static_cast<double>(clipped.y);
-    }
+    offsetDetection(result, clipped.x, clipped.y);
     result.roiUsed = true;
     return result;
+}
+
+void offsetDetection(DetectionResult& result, int dx, int dy) {
+    for (LightBar& bar : result.bars) {
+        bar.cx += static_cast<double>(dx);
+        bar.cy += static_cast<double>(dy);
+    }
+    for (ArmorDetection& armor : result.armors) {
+        armor.cx += static_cast<double>(dx);
+        armor.cy += static_cast<double>(dy);
+        armor.leftBar.cx += static_cast<double>(dx);
+        armor.leftBar.cy += static_cast<double>(dy);
+        armor.rightBar.cx += static_cast<double>(dx);
+        armor.rightBar.cy += static_cast<double>(dy);
+    }
 }
 
 }  // namespace rmv

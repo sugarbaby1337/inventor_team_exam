@@ -61,6 +61,7 @@ public:
     explicit Undistorter(const CameraCalibration& calibration);
 
     cv::Mat apply(const cv::Mat& image) const;
+    cv::Mat applyRoi(const cv::Mat& image, const cv::Rect& roi) const;
     const CameraCalibration& calibration() const { return calibration_; }
     int width() const { return calibration_.imageWidth; }
     int height() const { return calibration_.imageHeight; }

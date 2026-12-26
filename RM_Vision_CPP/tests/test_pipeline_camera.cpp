@@ -9,6 +9,7 @@
 #include <opencv2/videoio.hpp>
 
 #include "rmv/camera.hpp"
+#include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
 #include "rmv/pipeline.hpp"
 #include "rmv/protocol.hpp"
@@ -260,6 +261,37 @@ TEST_CASE(pipeline_uses_roi_and_falls_back_on_target_jump) {
     CHECK(jump.telemetry.valid);
     CHECK(!jump.detection.roiUsed);
     CHECK_NEAR(jump.track.centerX, 560.0, 2.0);
+}
+
+TEST_CASE(pipeline_undistorter_keeps_raw_frames_when_preview_is_not_due) {
+    CameraCalibration calibration;
+    calibration.imageWidth = kWidth;
+    calibration.imageHeight = kHeight;
+    calibration.cameraMatrix = (cv::Mat_<double>(3, 3) << 500.0, 0.0, 320.0, 0.0, 500.0,
+                                240.0, 0.0, 0.0, 1.0);
+    calibration.distortion = cv::Mat::zeros(1, 5, CV_64F);
+    const Undistorter undistorter(calibration);
+    VisionPipeline pipeline;
+
+    const ProcessResult first =
+        pipeline.process(scene(one(320, 240)), 0.0, &undistorter, false);
+    CHECK(first.telemetry.valid);
+    CHECK(!first.detection.roiUsed);
+    CHECK(first.processedImage.empty());
+
+    const ProcessResult roiOnly =
+        pipeline.process(scene(one(323, 240)), 1.0 / 30.0, &undistorter, false);
+    CHECK(roiOnly.telemetry.valid);
+    CHECK(roiOnly.detection.roiUsed);
+    CHECK(roiOnly.processedImage.empty());
+
+    const ProcessResult shown =
+        pipeline.process(scene(one(326, 240)), 2.0 / 30.0, &undistorter, true);
+    CHECK(shown.telemetry.valid);
+    CHECK(shown.detection.roiUsed);
+    CHECK_EQ(shown.processedImage.cols, kWidth);
+    CHECK_EQ(shown.processedImage.rows, kHeight);
+    CHECK_EQ(shown.processedImage.type(), CV_8UC3);
 }
 
 TEST_CASE(camera_mjpeg_framer_splits_arbitrary_chunks) {

@@ -325,4 +325,24 @@ cv::Mat Undistorter::apply(const cv::Mat& image) const {
     return output;
 }
 
+cv::Mat Undistorter::applyRoi(const cv::Mat& image, const cv::Rect& roi) const {
+    requireCondition(!image.empty(), "去畸变输入图像为空");
+    requireCondition(image.type() == CV_8UC3, "去畸变需要 8-bit 3 通道 BGR 图像");
+    requireCondition(image.cols == calibration_.imageWidth &&
+                         image.rows == calibration_.imageHeight,
+                     "输入图像 " + std::to_string(image.cols) + "x" +
+                         std::to_string(image.rows) + " 与 camera.yml 的 " +
+                         std::to_string(calibration_.imageWidth) + "x" +
+                         std::to_string(calibration_.imageHeight) +
+                         " 不一致；请用当前分辨率重新标定，或关闭标定 (--no-calibration / [calibration] enabled=false)");
+    const cv::Rect clipped = roi & cv::Rect(0, 0, image.cols, image.rows);
+    requireCondition(!clipped.empty(), "去畸变 ROI 为空");
+    cv::Mat output;
+    // The full-frame maps contain absolute source coordinates, so slicing the maps produces
+    // exactly the matching sub-rectangle of the full undistorted image at a fraction of cost.
+    cv::remap(image, output, map1_(clipped), map2_(clipped), cv::INTER_LINEAR,
+              cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+    return output;
+}
+
 }  // namespace rmv

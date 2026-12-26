@@ -190,3 +190,27 @@ TEST_CASE(undistorter_distortion_and_mismatch_checks) {
     CHECK_THROWS_AS(undistorter.apply(wrongType), CalibrationError);
     CHECK_THROWS_AS(undistorter.apply(cv::Mat()), CalibrationError);
 }
+
+TEST_CASE(undistorter_roi_matches_full_frame_crop) {
+    const CameraCalibration calibration = makeCalibration(640, 480, -0.28);
+    const Undistorter undistorter(calibration);
+    cv::Mat image(480, 640, CV_8UC3, cv::Scalar(30, 33, 38));
+    for (int x = 0; x < 640; x += 40) {
+        cv::line(image, cv::Point(x, 0), cv::Point(x, 479), cv::Scalar(200, 200, 200), 1);
+    }
+    for (int y = 0; y < 480; y += 40) {
+        cv::line(image, cv::Point(0, y), cv::Point(639, y), cv::Scalar(0, 180, 255), 1);
+    }
+    const cv::Mat full = undistorter.apply(image);
+    const std::vector<cv::Rect> regions = {
+        cv::Rect(0, 0, 640, 480), cv::Rect(80, 60, 220, 160),
+        cv::Rect(0, 0, 160, 140), cv::Rect(520, 330, 120, 150)};
+    for (const cv::Rect& roi : regions) {
+        const cv::Mat partial = undistorter.applyRoi(image, roi);
+        CHECK_EQ(partial.cols, roi.width);
+        CHECK_EQ(partial.rows, roi.height);
+        CHECK_EQ(partial.type(), CV_8UC3);
+        CHECK_EQ(cv::norm(partial, full(roi), cv::NORM_INF), 0.0);
+    }
+    CHECK_THROWS_AS(undistorter.applyRoi(image, cv::Rect(700, 0, 20, 20)), CalibrationError);
+}

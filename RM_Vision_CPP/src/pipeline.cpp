@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "rmv/calibration.hpp"
+
 namespace rmv {
 namespace {
 
@@ -40,11 +42,15 @@ std::optional<std::vector<std::uint8_t>> VisionPipeline::handleCommand(const Pro
     return dispatcher_.handle(frame);
 }
 
-ProcessResult VisionPipeline::process(const cv::Mat& image, double timestampS) {
-    return processImpl(image, timestampS);
+ProcessResult VisionPipeline::process(const cv::Mat& image, double timestampS,
+                                      const Undistorter* undistorter,
+                                      bool returnProcessedImage) {
+    return processImpl(image, timestampS, undistorter, returnProcessedImage);
 }
 
-ProcessResult VisionPipeline::processImpl(const cv::Mat& image, double timestampS) {
+ProcessResult VisionPipeline::processImpl(const cv::Mat& image, double timestampS,
+                                          const Undistorter* undistorter,
+                                          bool returnProcessedImage) {
     if (!startTimeS_.has_value()) {
         startTimeS_ = timestampS;
     }
@@ -54,16 +60,42 @@ ProcessResult VisionPipeline::processImpl(const cv::Mat& image, double timestamp
     DetectionResult detection;
     const std::optional<SearchRegion> roi =
         tracker_.searchRegion(timestampS, std::make_pair(image.cols, image.rows));
-    if (roi.has_value()) {
-        detection = detector_.detectInRoi(
-            image, cv::Rect(roi->x, roi->y, roi->width, roi->height));
-        if (detection.armors.empty()) {
-            // Sudden jump, occlusion or reacquire: never lose the target because of the
-            // speed optimization. An empty ROI immediately pays for one full-frame scan.
+    cv::Mat processedImage;
+    if (undistorter == nullptr) {
+        if (roi.has_value()) {
+            detection = detector_.detectInRoi(
+                image, cv::Rect(roi->x, roi->y, roi->width, roi->height));
+            if (detection.armors.empty()) {
+                // Sudden jump, occlusion or reacquire: never lose the target because of the
+                // speed optimization. An empty ROI immediately pays for one full-frame scan.
+                detection = detector_.detect(image);
+            }
+        } else {
             detection = detector_.detect(image);
         }
+        if (returnProcessedImage) processedImage = image;
+    } else if (roi.has_value() && !returnProcessedImage) {
+        // With a tracked ROI, undistort and detect only that rectangle. The remap map slice
+        // uses absolute source coordinates, so the result is identical to the same crop of
+        // the full undistorted frame (validated by the ROI tests).
+        const cv::Rect rect(roi->x, roi->y, roi->width, roi->height);
+        const cv::Mat undistortedRoi = undistorter->applyRoi(image, rect);
+        detection = detector_.detect(undistortedRoi);
+        offsetDetection(detection, rect.x, rect.y);
+        detection.roiUsed = true;
+        if (detection.armors.empty()) {
+            processedImage = undistorter->apply(image);
+            detection = detector_.detect(processedImage);
+        }
     } else {
-        detection = detector_.detect(image);
+        processedImage = undistorter->apply(image);
+        if (roi.has_value()) {
+            detection = detector_.detectInRoi(
+                processedImage, cv::Rect(roi->x, roi->y, roi->width, roi->height));
+            if (detection.armors.empty()) detection = detector_.detect(processedImage);
+        } else {
+            detection = detector_.detect(processedImage);
+        }
     }
     TrackResult track = tracker_.update(detection.armors, timestampS,
                                         std::make_pair(image.cols, image.rows));
@@ -99,6 +131,8 @@ ProcessResult VisionPipeline::processImpl(const cv::Mat& image, double timestamp
     result.track = std::move(track);
     result.telemetry = telemetry;
     result.elapsedMs = result.detection.elapsedMs;
+    if (!returnProcessedImage) processedImage.release();
+    result.processedImage = std::move(processedImage);
     return result;
 }
 
