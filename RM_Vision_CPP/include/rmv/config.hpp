@@ -26,6 +26,7 @@ struct CameraConfig {
     int width = 640;
     int height = 480;
     int fps = 30;
+    double exposureEv = 0.0;
     std::string fourcc = "MJPG";
     int bufferCount = 4;
 };

@@ -8,6 +8,8 @@ source = "csi"
 width = 640
 height = 480
 fps = 30
+# 曝光补偿 EV：-3.0 更暗 .. +3.0 更亮；仅 CSI 预览滑块可运行时调节
+exposure_ev = 0.0
 fourcc = "MJPG"
 buffer_count = 4
 

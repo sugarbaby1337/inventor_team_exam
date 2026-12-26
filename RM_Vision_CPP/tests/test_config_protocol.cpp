@@ -260,6 +260,7 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_EQ(config.camera.width, 640);
     CHECK_EQ(config.camera.height, 480);
     CHECK_EQ(config.camera.fps, 30);
+    CHECK_NEAR(config.camera.exposureEv, 0.0, 1e-12);
     CHECK_EQ(config.detector.redHueRanges.size(), std::size_t{2});
     CHECK_EQ(config.detector.redHueRanges[0].low, 0);
     CHECK_EQ(config.detector.redHueRanges[0].high, 12);
@@ -283,7 +284,7 @@ TEST_CASE(config_partial_override_and_coercion) {
         "target_color = \"BLUE\"\n"
         "[camera]\n"
         "source = \"usb:1\"\n"
-        "width = 1280\nheight = 720\nfps = 60\nfourcc = \"YUYV\"\nbuffer_count = 2\n"
+        "width = 1280\nheight = 720\nfps = 60\nexposure_ev = -1.5\nfourcc = \"YUYV\"\nbuffer_count = 2\n"
         "[tracker]\n"
         "alpha = 1\nbeta = 0\nreacquire_window_s = 0.2\nmax_dt_s = 0.1\n"
         "[serial]\n"
@@ -296,6 +297,7 @@ TEST_CASE(config_partial_override_and_coercion) {
     CHECK_EQ(config.camera.width, 1280);
     CHECK_EQ(config.camera.height, 720);
     CHECK_EQ(config.camera.fps, 60);
+    CHECK_NEAR(config.camera.exposureEv, -1.5, 1e-12);
     CHECK_EQ(config.serial.port, std::string("/dev/ttyUSB0"));
     CHECK(!config.serial.enabled);
     CHECK_EQ(config.serial.baud, 921600);
@@ -317,6 +319,9 @@ TEST_CASE(config_invalid_values_are_rejected) {
         "[camera]\nwidth = 10\n",
         "[camera]\nheight = 4\n",
         "[camera]\nfps = 0\n",
+        "[camera]\nexposure_ev = 3.1\n",
+        "[camera]\nexposure_ev = -3.1\n",
+        "[camera]\nexposure_ev = \"bright\"\n",
         "[camera]\nfourcc = \"TOOLONG\"\n",
         "[camera]\nbuffer_count = 0\n",
         "[camera]\nsource = \"   \"\n",

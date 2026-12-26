@@ -30,6 +30,11 @@ min_images = 8
 > 方格边长会按比例影响外参平移，但对内参 K、畸变 D 和重投影 RMS 基本没有影响；
 > 仍建议填实测值，以便后续做三维/PnP 时单位正确。
 
+曝光可在 `config.toml` 的 `[camera]` 用 `exposure_ev`（`-3.0..+3.0`，默认 `0.0`）
+设置初始值，`calib capture` 同样会应用；主识别程序在 `--display` 下额外提供曝光
+滑块（仅 CSI），详见 [README](../README.md#35-曝光滑块与-runsh)。曝光不影响已标定的
+K/D，只要分辨率、裁剪和镜头没变，无需因为调曝光重新标定。
+
 ## 2. 重新编译
 
 `CMakeLists.txt` 已经增加 `calib3d` 依赖和 `calib` 目标。树莓派上：

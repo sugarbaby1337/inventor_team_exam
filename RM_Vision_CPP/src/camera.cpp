@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
 #include <sstream>
 
 #include <opencv2/imgcodecs.hpp>
@@ -159,6 +160,23 @@ void OpenCvCameraSource::close() {
     }
 }
 
+std::vector<std::string> buildCsiCommand(const std::string& program,
+                                         const CameraConfig& config) {
+    std::ostringstream exposure;
+    exposure << std::fixed << std::setprecision(1) << config.exposureEv;
+    return {program,
+            "--camera", "0",
+            "--timeout", "0",
+            "--nopreview",
+            "--width", std::to_string(config.width),
+            "--height", std::to_string(config.height),
+            "--framerate", std::to_string(config.fps),
+            "--ev", exposure.str(),
+            "--codec", "mjpeg",
+            "--inline",
+            "--output", "-"};
+}
+
 #ifdef __linux__
 namespace {
 
@@ -191,21 +209,11 @@ std::string findCsiProgram() {
 
 }  // namespace
 
-std::vector<std::string> buildCsiCommand(const std::string& program,
-                                         const CameraConfig& config) {
-    return {program,
-            "--camera", "0",
-            "--timeout", "0",
-            "--nopreview",
-            "--width", std::to_string(config.width),
-            "--height", std::to_string(config.height),
-            "--framerate", std::to_string(config.fps),
-            "--codec", "mjpeg",
-            "--inline",
-            "--output", "-"};
+CsiMjpegSource::CsiMjpegSource(const CameraConfig& config) : config_(config) {
+    startProcess();
 }
 
-CsiMjpegSource::CsiMjpegSource(const CameraConfig& config) : config_(config) {
+void CsiMjpegSource::startProcess() {
     const std::string program = findCsiProgram();
     if (program.empty()) {
         throw CameraError(
@@ -239,6 +247,50 @@ CsiMjpegSource::CsiMjpegSource(const CameraConfig& config) : config_(config) {
     ::close(pipeFd[1]);
     fd_ = pipeFd[0];
     pid_ = static_cast<long long>(child);
+    framer_.reset();
+    pendingJpegs_.clear();
+}
+
+void CsiMjpegSource::stopProcess() {
+    if (fd_ >= 0) {
+        ::close(fd_);
+        fd_ = -1;
+    }
+    if (pid_ > 0) {
+        ::kill(static_cast<pid_t>(pid_), SIGTERM);
+        int status = 0;
+        while (::waitpid(static_cast<pid_t>(pid_), &status, 0) < 0 && errno == EINTR) {
+        }
+        pid_ = -1;
+    }
+    pendingJpegs_.clear();
+    framer_.reset();
+}
+
+void CsiMjpegSource::setExposureEv(double ev) {
+    if (!std::isfinite(ev) || ev < -3.0 || ev > 3.0) {
+        throw CameraError("曝光补偿必须在 -3.0..+3.0 EV 内");
+    }
+    if (std::abs(ev - config_.exposureEv) < 1e-9) {
+        return;
+    }
+    const double oldExposure = config_.exposureEv;
+    config_.exposureEv = ev;
+    try {
+        stopProcess();
+        startProcess();
+    } catch (...) {
+        const std::exception_ptr failure = std::current_exception();
+        config_.exposureEv = oldExposure;
+        stopProcess();
+        try {
+            startProcess();
+        } catch (const std::exception& rollbackError) {
+            throw CameraError(std::string("曝光调整失败，且恢复原曝光失败: ") +
+                              rollbackError.what());
+        }
+        std::rethrow_exception(failure);
+    }
 }
 
 CsiMjpegSource::~CsiMjpegSource() { close(); }
@@ -285,17 +337,7 @@ std::optional<Frame> CsiMjpegSource::read() {
 }
 
 void CsiMjpegSource::close() {
-    if (fd_ >= 0) {
-        ::close(fd_);
-        fd_ = -1;
-    }
-    if (pid_ > 0) {
-        ::kill(static_cast<pid_t>(pid_), SIGTERM);
-        int status = 0;
-        while (::waitpid(static_cast<pid_t>(pid_), &status, 0) < 0 && errno == EINTR) {
-        }
-        pid_ = -1;
-    }
+    stopProcess();
 }
 #endif
 

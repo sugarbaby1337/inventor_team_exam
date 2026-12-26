@@ -27,6 +27,7 @@ add_library(rmv_core STATIC
   src/serial_port.cpp
   src/cli.cpp
   src/calibration.cpp
+  src/exposure.cpp
 )
 target_include_directories(rmv_core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -69,6 +70,7 @@ if(RMV_BUILD_TESTS)
     tests/test_pipeline_camera.cpp
     tests/test_cli.cpp
     tests/test_calibration.cpp
+    tests/test_exposure.cpp
   )
   target_link_libraries(rmv_tests PRIVATE rmv_core)
   target_include_directories(rmv_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

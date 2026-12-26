@@ -399,6 +399,9 @@ AppConfig validateConfig(AppConfig config) {
                     "[camera] height 必须在 120..2160");
     expectCondition(1 <= config.camera.fps && config.camera.fps <= 240,
                     "[camera] fps 必须在 1..240");
+    expectCondition(std::isfinite(config.camera.exposureEv) &&
+                        config.camera.exposureEv >= -3.0 && config.camera.exposureEv <= 3.0,
+                    "[camera] exposure_ev 必须在 -3.0..+3.0 EV 内");
     bool asciiFourcc = config.camera.fourcc.size() == 4;
     for (const unsigned char ch : config.camera.fourcc) {
         asciiFourcc = asciiFourcc && ch < 128;
@@ -518,13 +521,16 @@ AppConfig loadConfig(const std::filesystem::path& path) {
 
     if (const auto section = sections.find("camera"); section != sections.end()) {
         const auto& table = section->second;
-        requireTableKeys(table, {"source", "width", "height", "fps", "fourcc", "buffer_count"},
+        requireTableKeys(table,
+                         {"source", "width", "height", "fps", "exposure_ev", "fourcc",
+                          "buffer_count"},
                          "camera");
         auto& camera = config.camera;
         if (const auto* v = findValue(table, "source")) camera.source = asString(*v, "[camera] source");
         if (const auto* v = findValue(table, "width")) camera.width = asInt(*v, "[camera] width");
         if (const auto* v = findValue(table, "height")) camera.height = asInt(*v, "[camera] height");
         if (const auto* v = findValue(table, "fps")) camera.fps = asInt(*v, "[camera] fps");
+        if (const auto* v = findValue(table, "exposure_ev")) camera.exposureEv = asNumber(*v, "[camera] exposure_ev");
         if (const auto* v = findValue(table, "fourcc")) camera.fourcc = asString(*v, "[camera] fourcc");
         if (const auto* v = findValue(table, "buffer_count")) {
             camera.bufferCount = asInt(*v, "[camera] buffer_count");

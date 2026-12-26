@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <iomanip>
@@ -23,6 +24,7 @@
 #include "rmv/camera.hpp"
 #include "rmv/calibration.hpp"
 #include "rmv/config.hpp"
+#include "rmv/exposure.hpp"
 #include "rmv/overlay.hpp"
 #include "rmv/pipeline.hpp"
 #include "rmv/protocol.hpp"
@@ -290,6 +292,22 @@ int runCliImpl(const CliOptions& options) {
     RateMeter rate;
     std::optional<cv::VideoWriter> writer;
     bool displayEnabled = options.display;
+#ifdef __linux__
+    if (displayEnabled && std::getenv("DISPLAY") == nullptr &&
+        std::getenv("WAYLAND_DISPLAY") == nullptr) {
+        displayEnabled = false;
+        logMessage(LogLevel::Warning,
+                   "当前没有图形会话（DISPLAY/WAYLAND_DISPLAY 未设置），已禁用 --display，"
+                   "程序按无窗口模式继续运行；曝光滑块需要从树莓派桌面终端启动。");
+    }
+#endif
+    const bool exposureControlAvailable = source->supportsExposureEv();
+    bool exposureSliderCreated = false;
+    int exposureSliderPos = exposureEvToSlider(config.camera.exposureEv);
+    int appliedExposureSlider = exposureSliderPos;
+    int observedExposureSlider = exposureSliderPos;
+    bool exposureChangePending = false;
+    std::chrono::steady_clock::time_point exposureChangedAt{};
     gStopRequested = 0;
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
@@ -363,8 +381,13 @@ int runCliImpl(const CliOptions& options) {
             const double measuredFps = rate.update();
             std::optional<cv::Mat> canvas;
             if (displayEnabled || options.record.has_value()) {
+                const std::string exposureText =
+                    exposureControlAvailable
+                        ? formatExposureEv(exposureSliderToEv(exposureSliderPos))
+                        : std::string();
                 canvas = annotateFrame(frame->image, result.detection, result.track,
-                                       pipeline.color(), measuredFps, result.elapsedMs);
+                                       pipeline.color(), measuredFps, result.elapsedMs,
+                                       exposureText);
             }
             if (options.record.has_value() && canvas.has_value()) {
                 if (!writer.has_value()) {
@@ -394,6 +417,14 @@ int runCliImpl(const CliOptions& options) {
             if (displayEnabled && canvas.has_value()) {
                 try {
                     cv::imshow("RM Vision", *canvas);
+                    if (exposureControlAvailable && !exposureSliderCreated) {
+                        cv::createTrackbar("Exposure EV x0.1", "RM Vision", &exposureSliderPos,
+                                           kExposureSliderMaxPos, nullptr, nullptr);
+                        exposureSliderCreated = true;
+                        observedExposureSlider = exposureSliderPos;
+                        logMessage(LogLevel::Info,
+                                   "曝光滑块已启用: -3.0..+3.0 EV，拖动停止约 0.35 秒后应用（CSI 相机）");
+                    }
                     const int key = cv::waitKey(1) & 0xFF;
                     if (key == 'q' || key == 27) {
                         ++processed;
@@ -405,6 +436,36 @@ int runCliImpl(const CliOptions& options) {
                         logMessage(LogLevel::Info,
                                    std::string("键盘切换颜色 -> ") + colorLabel(requested) +
                                        (changed ? "" : "（未变化）"));
+                    }
+                    if (exposureSliderCreated && exposureSliderPos != observedExposureSlider) {
+                        observedExposureSlider = exposureSliderPos;
+                        exposureChangePending = true;
+                        exposureChangedAt = std::chrono::steady_clock::now();
+                    }
+                    if (exposureSliderCreated && exposureChangePending &&
+                        exposureSliderPos != appliedExposureSlider &&
+                        std::chrono::steady_clock::now() - exposureChangedAt >=
+                            std::chrono::milliseconds(350)) {
+                        const double requestedEv = exposureSliderToEv(exposureSliderPos);
+                        logMessage(LogLevel::Info,
+                                   "正在应用曝光补偿 " + formatExposureEv(requestedEv) +
+                                       "（重启 CSI 相机，可能短暂黑屏）");
+                        try {
+                            source->setExposureEv(requestedEv);
+                            appliedExposureSlider = exposureSliderPos;
+                            exposureChangePending = false;
+                            logMessage(LogLevel::Info,
+                                       "曝光补偿已生效: " + formatExposureEv(requestedEv));
+                        } catch (const CameraError& exposureError) {
+                            exposureChangePending = false;
+                            exposureSliderPos = appliedExposureSlider;
+                            observedExposureSlider = appliedExposureSlider;
+                            cv::setTrackbarPos("Exposure EV x0.1", "RM Vision",
+                                               appliedExposureSlider);
+                            logMessage(LogLevel::Warning,
+                                       std::string("曝光调整失败，已恢复原曝光: ") +
+                                           exposureError.what());
+                        }
                     }
                 } catch (const cv::Exception& error) {
                     displayEnabled = false;

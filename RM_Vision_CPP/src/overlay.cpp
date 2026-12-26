@@ -45,7 +45,7 @@ void drawLabel(cv::Mat& image, int x, int y, const std::string& text, const cv::
 
 cv::Mat annotateFrame(const cv::Mat& image, const DetectionResult& detection,
                       const TrackResult& track, Color color, std::optional<double> fps,
-                      std::optional<double> elapsedMs) {
+                      std::optional<double> elapsedMs, const std::string& exposureText) {
     cv::Mat canvas = image.clone();
     const int width = canvas.cols;
     const int height = canvas.rows;
@@ -109,6 +109,11 @@ cv::Mat annotateFrame(const cv::Mat& image, const DetectionResult& detection,
     if (elapsedMs.has_value()) {
         if (!first) runtime << " | ";
         runtime << std::fixed << std::setprecision(1) << "detect " << *elapsedMs << " ms";
+        first = false;
+    }
+    if (!exposureText.empty()) {
+        if (!first) runtime << " | ";
+        runtime << "EXP " << exposureText;
         first = false;
     }
     if (!first) {

@@ -9,8 +9,8 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 根目录就是 CMake 工程；已包含源码、测试、配置、文档、固件协议参考与合成演示视频，
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
-> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 54 个测试
-> 用例、2586 个断言和合成轨迹 benchmark；Linux 专用代码（CSI 管道、termios UART）
+> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 57 个测试
+> 用例、2674 个断言和合成轨迹 benchmark；Linux 专用代码（CSI 管道、termios UART）
 > 只做了面向 `x86_64-linux-gnu` 的交叉编译检查，**尚未在真实树莓派 4B、摄像头、
 > 装甲板和电控上运行验证**。实机参数和指标必须按 [实机调参与验收](docs/TUNING.md)
 > 自行测量，合成数字不能当作 95%/15 fps 的实机证明。
@@ -30,6 +30,7 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 | UART | pyserial + 非阻塞轮询 | Linux `termios` 非阻塞读 + `poll` 写超时 |
 | 配置 | Python `tomllib` 读取 TOML | 自带的聚焦 TOML 子集解析器，兼容本项目的 `config.toml` |
 | 相机标定/去畸变 | 需另行标定，主程序未自动加载 | 内置 `calib` 工具；主程序自动加载 `camera.yml`，一次性建映射、逐帧去畸变后再识别 |
+| 曝光调节 | 无 | 预览窗口 EV 滑块（CSI，-3.0..+3.0 EV，防抖后重启相机），配置 `[camera] exposure_ev` |
 | 帧率 | 30 fps 目标 | 同一帧率参数；CSI MJPEG 的帧率由 `rpicam-vid --framerate` 设置 |
 
 `config.toml` 的相机/识别/跟踪/串口字段和默认值与 Python 版相同；C++ 版额外有
@@ -175,6 +176,39 @@ cd ~/RM_Vision_CPP
 - 详细步骤、拍摄要求、结果判断、`synth` 自检和全部已修复问题见
   [相机标定与自动去畸变](docs/CALIBRATION.md)。
 
+### 3.5 曝光滑块与 `run.sh`
+
+CSI 摄像头运行 `--display` 预览时，窗口底部会出现 `Exposure EV x0.1` 滑块：
+
+- 范围 `-3.0..+3.0 EV`，拖动停止约 0.35 秒后才应用，避免连续拖动反复重启相机；
+  正值变亮，负值变暗，`0.0 EV` 为自动曝光默认目标。
+- 实现方式是为 `rpicam-vid` 增加 `--ev` 并在防抖后重启 CSI 子进程，因此应用瞬间会有约
+  0.5–1.5 秒黑屏/重连；目标会自动重捕。窗口底部 `EXP +0.0 EV` 显示当前滑块设定值。
+- 默认值来自 `config.toml` 的 `[camera] exposure_ev`（默认 `0.0`）；滑块只影响本次运行，
+  不会自动写回配置文件。仅 CSI 来源支持滑块，USB/视频文件和无窗口模式不显示。
+- 若相机重启失败，程序恢复原曝光并继续运行，不会因为调曝光直接退出。
+
+`run.sh` 用于方便地开关程序（脚本始终以自身所在目录为工作目录；检测到图形会话时才自动加 `--display`，纯 SSH 无 `DISPLAY` 时自动按无窗口模式运行）：
+
+```bash
+cd ~/RM_Vision_CPP
+
+./run.sh start                    # 后台启动：--config config.toml；有图形会话时自动 --display
+./run.sh start --no-serial        # 追加额外参数
+./run.sh start --color blue --no-serial
+./run.sh status                   # 查看 PID/是否运行
+./run.sh logs 100                 # 查看最近 100 行日志
+./run.sh stop                     # 停止主程序及其 rpicam-vid 子进程
+./run.sh restart --no-serial      # 重启
+./run.sh                          # 无参数 toggle：运行中则停，否则启动
+./run.sh foreground --no-serial   # 前台运行，直接看终端输出/Ctrl-C
+```
+
+运行期文件位于 `artifacts/rm-vision.pid`、`artifacts/rm-vision.log`、`artifacts/rm-vision.lock`。
+`stop` 会校验 `/proc/<pid>/cmdline` 确实属于 `rm-vision-cpp`，再向独立进程组发送
+SIGTERM（最多等 5 秒后升级 SIGKILL），不会误杀复用了旧 PID 的其他进程，也不会留下
+占用摄像头的 `rpicam-vid`。`run.sh` 不需要 sudo，也不保存任何登录密码。
+
 ## 4. C++ 测试
 
 ```bash
@@ -184,10 +218,11 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **54 个测试用例、2586 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **57 个测试用例、2674 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
-标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退和 CLI 错误路径。
+标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退、曝光配置/CSI `--ev`
+参数/滑块映射和 CLI 错误路径。
 测试在 Windows 用 Zig C++（Clang 22/libc++）与自编译
 OpenCV 4.12 以 `-Wall -Wextra -Wpedantic -Werror` 构建通过；Linux 专用源文件另做
 了 `x86_64-linux-gnu` 交叉编译检查，但需在树莓派上用系统 g++ 再实机验证。
@@ -199,6 +234,7 @@ RM_Vision_CPP/
 ├── CMakeLists.txt
 ├── config.toml
 ├── README.md
+├── run.sh                 后台启动/停止/重启/状态/日志/toggle 管理脚本
 ├── include/rmv/
 │   ├── types.hpp          颜色/灯条/装甲板/跟踪结果/摄像头帧
 │   ├── config.hpp         AppConfig 与加载/校验接口
@@ -211,11 +247,12 @@ RM_Vision_CPP/
 │   ├── synthetic.hpp      合成装甲板场景
 │   ├── overlay.hpp        标注绘制
 │   ├── calibration.hpp    标定板、K/D 读写校验与预计算映射去畸变
+│   ├── exposure.hpp       曝光滑块位置↔EV 映射与显示格式
 │   └── cli.hpp            命令行入口
 ├── src/                   对应实现 + main.cpp
 ├── tools/benchmark.cpp    合成 benchmark 可执行文件
 ├── tools/calib.cpp        拍照、标定、合成自检工具（已并入 CMake）
-├── tests/                 自包含测试框架 + 54 个用例
+├── tests/                 自包含测试框架 + 57 个用例
 ├── docs/                  协议、调参、标定手册、UART 上机补充、benchmark 结果与预览图
 ├── firmware/              C99 电控协议参考与黄金向量测试
 └── demo/                  C++ 版合成演示视频
@@ -232,6 +269,8 @@ RM_Vision_CPP/
   `--no-serial` 和视频文件/USB 做离线测试。
 - **未实现**：装甲板数字 OCR/大小分类、三轴 roll 正立、欧拉角/四元数通信、完整
   电控 PID/舵机控制。`error_x/error_y` 是归一化像素误差（‰），不是角度。
+- **曝光滑块**：通过 `rpicam-vid --ev` 实现，应用时需要重启 CSI 子进程（非零延迟）；
+  仅支持 CSI 且需要 `--display`，不持久化运行时值。
 - **标定使用范围**：`camera.yml` 的 K/D 已用于主程序实时去畸变，但还没有做
   PnP/欧拉角/roll 解算；换镜头、分辨率或裁剪后要重新标定，或临时 `--no-calibration`。
 - **实机调参**：默认 HSV/几何参数只在合成图上验证。请用真实摄像头录像，按

@@ -28,6 +28,11 @@ public:
     virtual std::optional<Frame> read() = 0;
     virtual double fps() const = 0;
     virtual void close() {}
+    virtual bool supportsExposureEv() const { return false; }
+    virtual void setExposureEv(double ev) {
+        (void)ev;
+        throw CameraError("当前摄像头来源不支持曝光补偿调节（仅 CSI 摄像头支持）");
+    }
 };
 
 // Splits a concatenated MJPEG byte stream into complete JPEG images.
@@ -66,8 +71,13 @@ public:
     std::optional<Frame> read() override;
     double fps() const override { return static_cast<double>(config_.fps); }
     void close() override;
+    bool supportsExposureEv() const override { return true; }
+    void setExposureEv(double ev) override;
 
 private:
+    void startProcess();
+    void stopProcess();
+
     CameraConfig config_;
     int fd_ = -1;
     long long pid_ = -1;
@@ -75,9 +85,11 @@ private:
     std::deque<std::vector<std::uint8_t>> pendingJpegs_;
     std::uint64_t sequence_ = 0;
 };
+#endif
+
+// Pure argument construction is cross-platform so it can be unit tested off-device.
 std::vector<std::string> buildCsiCommand(const std::string& program,
                                          const CameraConfig& config);
-#endif
 
 std::unique_ptr<CameraSource> createCameraSource(const std::string& source,
                                                  const CameraConfig& config);
