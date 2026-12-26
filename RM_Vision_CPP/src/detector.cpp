@@ -89,14 +89,18 @@ cv::Mat ArmorDetector::brightnessMask(const cv::Mat& bgr) const {
     return mask;
 }
 
-bool ArmorDetector::contourHasColor(const cv::Mat& bgr, const std::vector<cv::Point>& contour,
-                                    Color color) const {
+bool ArmorDetector::contourHasColor(const cv::Mat& bgr,
+                                    const std::vector<std::vector<cv::Point>>& contours,
+                                    std::size_t contourIndex, Color color, cv::Mat& localMask,
+                                    cv::Mat& hsvRoi, cv::Mat& matched, cv::Mat& part) const {
+    const auto& contour = contours[contourIndex];
     const cv::Rect roi = cv::boundingRect(contour) & cv::Rect(0, 0, bgr.cols, bgr.rows);
     if (roi.empty()) return false;
-    cv::Mat localMask = cv::Mat::zeros(roi.size(), CV_8UC1);
-    const std::vector<std::vector<cv::Point>> oneContour{contour};
-    cv::drawContours(localMask, oneContour, -1, cv::Scalar(255), cv::FILLED, cv::LINE_8,
-                     cv::noArray(), 0, cv::Point(-roi.x, -roi.y));
+    localMask.create(roi.size(), CV_8UC1);
+    localMask.setTo(0);
+    // Draw from the already-built contour array by index, avoiding a per-candidate copy.
+    cv::drawContours(localMask, contours, static_cast<int>(contourIndex), cv::Scalar(255),
+                     cv::FILLED, cv::LINE_8, cv::noArray(), 0, cv::Point(-roi.x, -roi.y));
     const cv::Scalar mean = cv::mean(bgr(roi), localMask);
     if (meanColorMatchesHsv(config_, color, mean)) return true;
     // Overexposed LED cores (e.g. pink/white center with red halo) can lower the mean
@@ -107,12 +111,13 @@ bool ArmorDetector::contourHasColor(const cv::Mat& bgr, const std::vector<cv::Po
     const double meanMin = std::min({mean[0], mean[1], mean[2]});
     const double meanSat = meanMax > 0.0 ? 255.0 * (meanMax - meanMin) / meanMax : 0.0;
     if (meanMax < config_.minValue || meanSat < 0.5 * config_.minSaturation) return false;
-    cv::Mat hsvRoi;
+    hsvRoi.create(roi.size(), CV_8UC3);
     cv::cvtColor(bgr(roi), hsvRoi, cv::COLOR_BGR2HSV);
     const auto& ranges = color == Color::Red ? config_.redHueRanges : config_.blueHueRanges;
-    cv::Mat matched = cv::Mat::zeros(roi.size(), CV_8UC1);
+    matched.create(roi.size(), CV_8UC1);
+    matched.setTo(0);
     for (const HueRange& range : ranges) {
-        cv::Mat part;
+        part.create(roi.size(), CV_8UC1);
         cv::inRange(hsvRoi, cv::Scalar(range.low, config_.minSaturation, config_.minValue),
                     cv::Scalar(range.high, 255, 255), part);
         cv::bitwise_or(matched, part, matched);
@@ -130,7 +135,9 @@ std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& bgr, const cv::Mat&
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     std::vector<LightBar> bars;
-    for (const auto& contour : contours) {
+    cv::Mat localMask, hsvRoi, matched, part;
+    for (std::size_t contourIndex = 0; contourIndex < contours.size(); ++contourIndex) {
+        const auto& contour = contours[contourIndex];
         const double area = cv::contourArea(contour);
         if (area < config_.minBarArea) {
             continue;
@@ -166,7 +173,8 @@ std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& bgr, const cv::Mat&
         if (tilt > config_.maxBarTiltDeg) {
             continue;
         }
-        if (!contourHasColor(bgr, contour, color)) {
+        if (!contourHasColor(bgr, contours, contourIndex, color, localMask, hsvRoi, matched,
+                             part)) {
             continue;
         }
         LightBar bar;

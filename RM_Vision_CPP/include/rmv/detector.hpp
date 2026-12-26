@@ -21,8 +21,10 @@ public:
 
 private:
     cv::Mat brightnessMask(const cv::Mat& bgr) const;
-    bool contourHasColor(const cv::Mat& bgr, const std::vector<cv::Point>& contour,
-                         Color color) const;
+    bool contourHasColor(const cv::Mat& bgr,
+                         const std::vector<std::vector<cv::Point>>& contours,
+                         std::size_t contourIndex, Color color, cv::Mat& localMask,
+                         cv::Mat& hsvRoi, cv::Mat& matched, cv::Mat& part) const;
     std::vector<LightBar> findBars(const cv::Mat& bgr, const cv::Mat& mask, Color color) const;
     bool pairContainsThirdBar(const std::vector<LightBar>& bars, std::size_t first,
                               std::size_t second) const;
