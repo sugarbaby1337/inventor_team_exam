@@ -77,6 +77,7 @@ struct DetectionResult {
     std::vector<ArmorDetection> armors;
     std::vector<LightBar> bars;
     double elapsedMs = 0.0;
+    bool roiUsed = false;
 };
 
 struct TrackResult {

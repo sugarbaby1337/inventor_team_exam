@@ -322,6 +322,29 @@ TEST_CASE(tracker_signed_error_and_id) {
     CHECK_NEAR(leftUp.errorY, -0.25, 1e-12);
 }
 
+TEST_CASE(tracker_search_region_is_around_prediction_and_clipped) {
+    TargetTracker tracker;
+    tracker.update({detection(400, 300)}, 0.0, kFrame);
+    const auto region = tracker.searchRegion(1.0 / 30.0, kFrame);
+    CHECK(region.has_value());
+    if (region.has_value()) {
+        CHECK(region->x >= 0);
+        CHECK(region->y >= 0);
+        CHECK(region->x + region->width <= kFrame.first);
+        CHECK(region->y + region->height <= kFrame.second);
+        CHECK(region->width < kFrame.first);
+        CHECK(region->height < kFrame.second);
+        CHECK(region->x <= 400 - 100);
+        CHECK(region->x + region->width >= 400 + 100);
+        CHECK(region->y <= 300 - 60);
+        CHECK(region->y + region->height >= 300 + 60);
+    }
+    // Beyond the reacquire window there is no valid predicted region.
+    CHECK(!tracker.searchRegion(1.0, kFrame).has_value());
+    TargetTracker fresh;
+    CHECK(!fresh.searchRegion(0.0, kFrame).has_value());
+}
+
 TEST_CASE(tracker_loss_is_immediately_invalid_zero) {
     TargetTracker tracker;
     CHECK(tracker.update({detection(420, 300)}, 0.0, kFrame).valid);

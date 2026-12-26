@@ -310,4 +310,27 @@ DetectionResult ArmorDetector::detect(const cv::Mat& bgr) {
     return result;
 }
 
+DetectionResult ArmorDetector::detectInRoi(const cv::Mat& bgr, const cv::Rect& roi) {
+    if (bgr.empty() || bgr.type() != CV_8UC3) {
+        throw std::invalid_argument("需要非空 8-bit 3 通道 BGR 图像");
+    }
+    const cv::Rect clipped = roi & cv::Rect(0, 0, bgr.cols, bgr.rows);
+    if (clipped.empty()) return DetectionResult{};
+    DetectionResult result = detect(bgr(clipped));
+    for (LightBar& bar : result.bars) {
+        bar.cx += static_cast<double>(clipped.x);
+        bar.cy += static_cast<double>(clipped.y);
+    }
+    for (ArmorDetection& armor : result.armors) {
+        armor.cx += static_cast<double>(clipped.x);
+        armor.cy += static_cast<double>(clipped.y);
+        armor.leftBar.cx += static_cast<double>(clipped.x);
+        armor.leftBar.cy += static_cast<double>(clipped.y);
+        armor.rightBar.cx += static_cast<double>(clipped.x);
+        armor.rightBar.cy += static_cast<double>(clipped.y);
+    }
+    result.roiUsed = true;
+    return result;
+}
+
 }  // namespace rmv

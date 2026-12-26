@@ -27,6 +27,46 @@ std::uint16_t TargetTracker::targetId() const {
     return track_.has_value() && hadTarget_ ? track_->targetId : 0;
 }
 
+std::optional<SearchRegion> TargetTracker::searchRegion(double nowS,
+                                                        std::pair<int, int> frameSize) const {
+    if (!track_.has_value() || frameSize.first <= 0 || frameSize.second <= 0) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(nowS) || nowS < track_->lastSeenS ||
+        nowS - track_->lastSeenS > config_.reacquireWindowS) {
+        return std::nullopt;
+    }
+    const double gap = std::max(0.0, nowS - track_->lastSeenS);
+    const double dt = clipDouble(gap, 1e-3, config_.maxDtS);
+    const double predictedX = track_->x + track_->vx * dt;
+    const double predictedY = track_->y + track_->vy * dt;
+    // Generous around the predicted armor box, plus a small velocity-uncertainty margin.
+    // If the target jumps/reappears outside this area, an empty ROI result triggers a
+    // full-frame fallback in the pipeline, so recall is not traded away for speed.
+    const double halfWidth = std::max(1.6 * track_->width, 120.0) +
+                             std::abs(track_->vx) * 0.05;
+    const double halfHeight = std::max(1.9 * track_->height, 72.0) +
+                              std::abs(track_->vy) * 0.05;
+    const int x0 = std::max(0, static_cast<int>(std::floor(predictedX - halfWidth)));
+    const int y0 = std::max(0, static_cast<int>(std::floor(predictedY - halfHeight)));
+    const int x1 = std::min(frameSize.first,
+                            static_cast<int>(std::ceil(predictedX + halfWidth)));
+    const int y1 = std::min(frameSize.second,
+                            static_cast<int>(std::ceil(predictedY + halfHeight)));
+    if (x1 <= x0 || y1 <= y0) return std::nullopt;
+    const double roiArea = static_cast<double>(x1 - x0) * static_cast<double>(y1 - y0);
+    if (roiArea >= 0.85 * static_cast<double>(frameSize.first) *
+                         static_cast<double>(frameSize.second)) {
+        return std::nullopt;
+    }
+    SearchRegion region;
+    region.x = x0;
+    region.y = y0;
+    region.width = x1 - x0;
+    region.height = y1 - y0;
+    return region;
+}
+
 std::uint16_t TargetTracker::allocateId() {
     const std::uint16_t allocated = nextId_;
     nextId_ = allocated >= 65535 ? 1 : static_cast<std::uint16_t>(allocated + 1);

@@ -51,7 +51,20 @@ ProcessResult VisionPipeline::processImpl(const cv::Mat& image, double timestamp
     const std::uint32_t frameSeq = frameSeq_;
     frameSeq_ = static_cast<std::uint32_t>(frameSeq_ + 1u);
 
-    DetectionResult detection = detector_.detect(image);
+    DetectionResult detection;
+    const std::optional<SearchRegion> roi =
+        tracker_.searchRegion(timestampS, std::make_pair(image.cols, image.rows));
+    if (roi.has_value()) {
+        detection = detector_.detectInRoi(
+            image, cv::Rect(roi->x, roi->y, roi->width, roi->height));
+        if (detection.armors.empty()) {
+            // Sudden jump, occlusion or reacquire: never lose the target because of the
+            // speed optimization. An empty ROI immediately pays for one full-frame scan.
+            detection = detector_.detect(image);
+        }
+    } else {
+        detection = detector_.detect(image);
+    }
     TrackResult track = tracker_.update(detection.armors, timestampS,
                                         std::make_pair(image.cols, image.rows));
     const double uptimeValue = (timestampS - *startTimeS_) * 1000.0;

@@ -10,6 +10,13 @@
 
 namespace rmv {
 
+struct SearchRegion {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
 class TargetTracker {
 public:
     explicit TargetTracker(TrackerConfig config = {});
@@ -18,6 +25,8 @@ public:
     TrackResult update(const std::vector<ArmorDetection>& detections, double nowS,
                        std::pair<int, int> frameSize);
     std::uint16_t targetId() const;
+    std::optional<SearchRegion> searchRegion(double nowS,
+                                             std::pair<int, int> frameSize) const;
 
 private:
     struct Track {

@@ -243,6 +243,25 @@ TEST_CASE(pipeline_moving_target_is_continuous) {
     }
 }
 
+TEST_CASE(pipeline_uses_roi_and_falls_back_on_target_jump) {
+    VisionPipeline pipeline;
+    const ProcessResult first = pipeline.process(scene(one(320, 240)), 0.0);
+    CHECK(first.telemetry.valid);
+    CHECK(!first.detection.roiUsed);
+
+    const ProcessResult second = pipeline.process(scene(one(323, 240)), 1.0 / 30.0);
+    CHECK(second.telemetry.valid);
+    CHECK(second.detection.roiUsed);
+    CHECK_NEAR(second.track.centerX, 323.0, 2.0);
+    CHECK_NEAR(second.track.centerY, 240.0, 2.0);
+
+    // A sudden >ROI jump must fall back to a full-frame scan instead of reporting lost.
+    const ProcessResult jump = pipeline.process(scene(one(560, 240)), 2.0 / 30.0);
+    CHECK(jump.telemetry.valid);
+    CHECK(!jump.detection.roiUsed);
+    CHECK_NEAR(jump.track.centerX, 560.0, 2.0);
+}
+
 TEST_CASE(camera_mjpeg_framer_splits_arbitrary_chunks) {
     const cv::Mat firstImage = scene(one(280, 240));
     const cv::Mat secondImage = scene(one(380, 260));

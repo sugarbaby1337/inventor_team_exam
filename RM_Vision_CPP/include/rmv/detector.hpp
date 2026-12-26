@@ -17,6 +17,7 @@ public:
     Color color() const { return color_; }
     void setColor(Color color) { color_ = color; }
     DetectionResult detect(const cv::Mat& bgr);
+    DetectionResult detectInRoi(const cv::Mat& bgr, const cv::Rect& roi);
 
 private:
     cv::Mat brightnessMask(const cv::Mat& bgr) const;

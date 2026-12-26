@@ -9,8 +9,8 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 根目录就是 CMake 工程；已包含源码、测试、配置、文档、固件协议参考与合成演示视频，
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
-> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 61 个测试
-> 用例、2704 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
+> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 63 个测试
+> 用例、2726 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
 > 上完成标定、实时采集、亮度阈值识别与 run.sh 生命周期实测。真实装甲板识别率、闭环
 > 误差和长时间稳定性仍必须按 [实机调参与验收](docs/TUNING.md) 自行测量；合成数字
 > 不能当作 95% 命中率或闭环误差的证明。优化前后的对照见 [性能优化记录](docs/OPTIMIZATION.md)。
@@ -142,8 +142,9 @@ cd ~/RM_Vision_CPP
 | 错误颜色上报 | 0 |
 | 跟踪中心相对合成真值误差 | 均值 2.36 px，P95 9.00 px，红/蓝最大 10.09/10.11 px |
 | 10% 画面宽上限 | 64.0 px |
-| 开发机纯处理耗时 | 红：均值 0.67 ms，P95 0.92 ms；蓝：0.67 / 0.87 ms（3 次中位） |
-| 开发机含合成渲染吞吐 | 213.9 / 217.2 fps（红/蓝；不等于树莓派实机 FPS） |
+| 开发机纯处理耗时 | 红：均值 0.30 ms，P95 0.80 ms；蓝：0.28 / 0.75 ms |
+| 开发机含合成渲染吞吐 | 227.6 / 239.4 fps（红/蓝；不等于树莓派实机 FPS） |
+| 使用跟踪 ROI 的帧 | 220/240（其余帧为全图搜索/回退） |
 
 完整输出保存在 [`docs/benchmark_metrics.json`](docs/benchmark_metrics.json) 与
 [`docs/benchmark_summary.txt`](docs/benchmark_summary.txt)，丢失状态预览见
@@ -227,7 +228,7 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **61 个测试用例、2704 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **63 个测试用例、2726 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
 标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退、曝光配置/CSI `--ev`
@@ -261,7 +262,7 @@ RM_Vision_CPP/
 ├── src/                   对应实现 + main.cpp
 ├── tools/benchmark.cpp    合成 benchmark 可执行文件
 ├── tools/calib.cpp        拍照、标定、合成自检工具（已并入 CMake）
-├── tests/                 自包含测试框架 + 61 个用例
+├── tests/                 自包含测试框架 + 63 个用例
 ├── docs/                  协议、调参、标定手册、优化记录、UART 上机补充与预览图
 ├── firmware/              C99 电控协议参考与黄金向量测试
 └── demo/                  C++ 版合成演示视频
@@ -285,7 +286,7 @@ RM_Vision_CPP/
 - **实机调参**：默认 HSV/几何参数只在合成图上验证。请用真实摄像头录像，按
   [实机调参与验收](docs/TUNING.md) 调 `config.toml` 并实测 2 m 识别率、0.5 m/s
   闭环误差、静止抖动、丢失 3 s 和 10 min 连续运行。
-- **性能**：C++ 版开发机纯处理约 0.65 ms/帧（优化前约 0.91 ms）；这只说明算法本身轻量。`rpicam-vid`
+- **性能**：C++ 版开发机纯处理约 0.30 ms/帧（优化前约 0.91 ms）；这只说明算法本身轻量。`rpicam-vid`
   MJPEG 编码/解码、UART、显示/录制和树莓派 CPU 会共同决定实机帧率，必须实测 ≥15 fps。
 - **TOML**：仅实现项目所需子集；不要在配置里写多行字符串、内联表、日期等高级
   TOML 语法。未知字段会被拒绝，避免拼写错误静默生效。

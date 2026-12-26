@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
 
         int visibleTotal = 0, detectedVisible = 0, trackedVisible = 0;
         int invalidOnEmpty = 0, emptyFrames = 0, wrongColor = 0, invalidNonzero = 0;
+        int roiFrames = 0;
         std::vector<double> errorsPx, errorsNorm, detectionMs;
         std::set<int> ids;
         cv::Mat previewTracking;
@@ -158,6 +159,7 @@ int main(int argc, char** argv) {
                                                    1.5, 1000u + static_cast<std::uint64_t>(index));
             const auto tick = std::chrono::steady_clock::now();
             const rmv::ProcessResult result = pipeline.process(image, timestamp);
+            if (result.detection.roiUsed) ++roiFrames;
             detectionMs.push_back(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick)
                     .count());
@@ -234,6 +236,7 @@ int main(int argc, char** argv) {
                                                : *std::max_element(errorsPx.begin(), errorsPx.end()))
                 << "\n10% frame width limit: " << limitPx << " px\n"
                 << "host processing: mean=" << meanMs << " ms p95=" << p95Ms << " ms\n"
+                << "ROI-used detections: " << roiFrames << "/" << frames << "\n"
                 << "host throughput (incl. rendering): " << std::setprecision(1) << throughput
                 << " fps\n"
                 << "checks: " << (allPassed ? "ALL PASS" : "FAILED") << "\n";
@@ -255,6 +258,7 @@ int main(int argc, char** argv) {
              << "  \"false_valid_on_occluded_frames\": " << invalidOnEmpty << ",\n"
              << "  \"invalid_frame_nonzero_fields\": " << invalidNonzero << ",\n"
              << "  \"wrong_color_reports\": " << wrongColor << ",\n"
+             << "  \"roi_used_frames\": " << roiFrames << ",\n"
              << "  \"localisation_error_px\": {\"mean\": " << mean(errorsPx)
              << ", \"p95\": " << percentile(errorsPx, 0.95) << ", \"max\": "
              << (errorsPx.empty() ? 0.0
