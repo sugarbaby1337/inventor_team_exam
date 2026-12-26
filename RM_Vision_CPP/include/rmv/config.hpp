@@ -41,7 +41,7 @@ struct DetectorConfig {
     // per-pixel fraction is more robust than checking only the contour's average colour.
     double minColorFraction = 0.20;
     double minBarArea = 12.0;
-    double minBarHeight = 12.0;
+    double minBarHeight = 9.0;
     double minBarAspect = 1.8;
     double maxBarAspect = 20.0;
     double maxBarTiltDeg = 35.0;

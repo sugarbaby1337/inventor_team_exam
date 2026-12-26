@@ -23,7 +23,7 @@ min_value = 110
 # 灯条轮廓内至少 20% 像素满足色相/饱和度/亮度阈值；灯条过曝变白时仍可靠边缘颜色保留
 min_color_fraction = 0.20
 min_bar_area = 12.0         # 640×480 缩放后远处小灯条约 12–22 px，24 会漏检
-min_bar_height = 12.0
+min_bar_height = 9.0          # 真实旋转素材里靠边远处灯条只有约9.5px高
 min_bar_aspect = 1.8
 max_bar_aspect = 20.0
 max_bar_tilt_deg = 35.0

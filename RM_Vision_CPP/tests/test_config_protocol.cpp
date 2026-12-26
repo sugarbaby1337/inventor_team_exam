@@ -266,6 +266,7 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_EQ(config.detector.redHueRanges[0].high, 12);
     CHECK_NEAR(config.detector.minColorFraction, 0.20, 1e-12);
     CHECK_NEAR(config.detector.minBarArea, 12.0, 1e-12);
+    CHECK_NEAR(config.detector.minBarHeight, 9.0, 1e-12);
     CHECK_NEAR(config.detector.maxBarAspect, 20.0, 1e-12);
     CHECK_NEAR(config.detector.spacingRatioIdeal, 2.40, 1e-12);
     CHECK_NEAR(config.detector.maxCenterYDiffRatio, 1.0, 1e-12);
