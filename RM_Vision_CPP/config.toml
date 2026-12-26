@@ -22,10 +22,10 @@ min_saturation = 100
 min_value = 110
 # 灯条轮廓内至少 20% 像素满足色相/饱和度/亮度阈值；灯条过曝变白时仍可靠边缘颜色保留
 min_color_fraction = 0.20
-min_bar_area = 24.0
+min_bar_area = 12.0         # 640×480 缩放后远处小灯条约 12–22 px，24 会漏检
 min_bar_height = 12.0
 min_bar_aspect = 1.8
-max_bar_aspect = 16.0
+max_bar_aspect = 20.0
 max_bar_tilt_deg = 35.0
 min_bar_fill = 0.35
 morph_kernel = 3
@@ -34,7 +34,8 @@ max_tilt_diff_deg = 20.0
 max_center_y_diff_ratio = 1.00
 min_spacing_ratio = 0.75
 max_spacing_ratio = 3.80
-spacing_ratio_ideal = 1.65
+# 公开真实视频实测：正对灯条中心距/平均灯高约 2.35~2.44；相邻装甲外灯约 3.16~3.7
+spacing_ratio_ideal = 2.40
 min_armor_aspect = 1.0
 max_armor_aspect = 4.5
 min_confidence = 0.35

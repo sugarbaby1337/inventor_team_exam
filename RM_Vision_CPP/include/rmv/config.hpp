@@ -40,10 +40,10 @@ struct DetectorConfig {
     // the HSV colour range. Overexposed LED cores can lower the mean saturation, so a
     // per-pixel fraction is more robust than checking only the contour's average colour.
     double minColorFraction = 0.20;
-    double minBarArea = 24.0;
+    double minBarArea = 12.0;
     double minBarHeight = 12.0;
     double minBarAspect = 1.8;
-    double maxBarAspect = 16.0;
+    double maxBarAspect = 20.0;
     double maxBarTiltDeg = 35.0;
     double minBarFill = 0.35;
     int morphKernel = 3;
@@ -52,7 +52,7 @@ struct DetectorConfig {
     double maxCenterYDiffRatio = 1.00;
     double minSpacingRatio = 0.75;
     double maxSpacingRatio = 3.80;
-    double spacingRatioIdeal = 1.65;
+    double spacingRatioIdeal = 2.40;
     double minArmorAspect = 1.0;
     double maxArmorAspect = 4.5;
     double minConfidence = 0.35;

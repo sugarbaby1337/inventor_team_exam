@@ -13,6 +13,6 @@
   "roi_used_frames": 220,
   "localisation_error_px": {"mean": 2.358272, "p95": 8.998616, "max": 10.093676, "limit_10pct_frame_width_px": 64.000000},
   "localisation_error_fraction_of_frame_width": {"mean": 0.003685, "p95": 0.014060, "max": 0.015771},
-  "processing_only": {"mean_ms": 0.297956, "p95_ms": 0.800900, "throughput_fps_on_this_host": 232.400211},
+  "processing_only": {"mean_ms": 0.288241, "p95_ms": 0.754300, "throughput_fps_on_this_host": 226.957008},
   "checks": {"recall_at_least_98pct": true, "valid_on_visible_at_least_98pct": true, "zero_false_valid_on_occluded": true, "zero_invalid_nonzero_fields": true, "zero_wrong_color_reports": true, "localisation_max_below_10pct_width": true}
 }
