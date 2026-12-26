@@ -268,6 +268,7 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_NEAR(config.detector.minBarArea, 12.0, 1e-12);
     CHECK_NEAR(config.detector.minBarHeight, 9.0, 1e-12);
     CHECK_NEAR(config.detector.maxBarAspect, 20.0, 1e-12);
+    CHECK_NEAR(config.detector.maxSpacingRatio, 4.0, 1e-12);
     CHECK_NEAR(config.detector.spacingRatioIdeal, 2.40, 1e-12);
     CHECK_NEAR(config.detector.maxCenterYDiffRatio, 1.0, 1e-12);
     CHECK_NEAR(config.tracker.alpha, 0.55, 1e-12);

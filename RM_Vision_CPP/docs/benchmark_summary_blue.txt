@@ -10,5 +10,5 @@ localisation error px: mean=2.36 p95=9.00 max=10.11
 10% frame width limit: 64.00 px
 host processing: mean=0.15 ms p95=0.51 ms
 ROI-used detections: 220/240
-host throughput (incl. rendering): 249.9 fps
+host throughput (incl. rendering): 249.2 fps
 checks: ALL PASS

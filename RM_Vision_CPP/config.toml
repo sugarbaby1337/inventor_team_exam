@@ -33,7 +33,7 @@ min_height_ratio = 0.60
 max_tilt_diff_deg = 20.0
 max_center_y_diff_ratio = 1.00
 min_spacing_ratio = 0.75
-max_spacing_ratio = 3.80
+max_spacing_ratio = 4.00
 # 公开真实视频实测：正对灯条中心距/平均灯高约 2.35~2.44；相邻装甲外灯约 3.16~3.7
 spacing_ratio_ideal = 2.40
 min_armor_aspect = 1.0

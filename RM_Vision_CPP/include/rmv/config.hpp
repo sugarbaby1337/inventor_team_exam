@@ -51,7 +51,7 @@ struct DetectorConfig {
     double maxTiltDiffDeg = 20.0;
     double maxCenterYDiffRatio = 1.00;
     double minSpacingRatio = 0.75;
-    double maxSpacingRatio = 3.80;
+    double maxSpacingRatio = 4.00;
     double spacingRatioIdeal = 2.40;
     double minArmorAspect = 1.0;
     double maxArmorAspect = 4.5;
