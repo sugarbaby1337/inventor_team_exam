@@ -114,7 +114,9 @@ cd ~/RM_Vision_CPP
 默认打开 `/dev/serial0 @ 115200 8N1`，每帧发一条 35 字节 AIM。C++ termios 实现
 支持常用波特率（115200、230400、460800、921600 等）；`--baud` 可覆盖。CLI 与
 Python 版本参数一致：`--config`、`--source`、`--color`、`--serial`/`--no-serial`、
-`--baud`、`--display`、`--record`、`--max-frames`、`--print-telemetry`、`--log-level`。
+`--baud`、`--display`、`--display-fps`、`--no-prefetch`、`--record`、`--max-frames`、
+`--print-telemetry`、`--log-level`、`--calibration`、`--no-calibration`。CSI 采集默认
+开启后台预取并显示 `dropped=N`；`--no-prefetch` 可关闭预取用于 A/B 或排查。
 
 电控端必须继续遵守协议不变量：`valid=0`、非 `TRACKING` 或超过 150 ms 未收到新
 AIM 时，误差按 0 处理并清 PID 积分，不能继续使用上一帧误差。C++ 视觉端在丢失的

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -95,6 +96,44 @@ public:
     int poll() { return -1; }
 };
 #endif
+
+// Runs the blocking camera read/decode on a worker while the main thread processes the
+// previous frame. Exposure changes explicitly pause it first because they restart rpicam-vid.
+class PrefetchReader {
+public:
+    PrefetchReader(CameraSource& source, bool enabled) : source_(source), enabled_(enabled) {
+        if (enabled_) start();
+    }
+    ~PrefetchReader() { pause(); }
+    PrefetchReader(const PrefetchReader&) = delete;
+    PrefetchReader& operator=(const PrefetchReader&) = delete;
+
+    std::optional<Frame> take() {
+        if (!future_.valid()) return source_.read();
+        std::future<std::optional<Frame>> current = std::move(future_);
+        return current.get();
+    }
+
+    void start() {
+        if (!enabled_ || future_.valid()) return;
+        future_ = std::async(std::launch::async, [this] { return source_.read(); });
+    }
+
+    void pause() {
+        if (!future_.valid()) return;
+        std::future<std::optional<Frame>> current = std::move(future_);
+        try {
+            (void)current.get();
+        } catch (...) {
+            // The main loop reports read failures through take(); a destructor must not throw.
+        }
+    }
+
+private:
+    CameraSource& source_;
+    bool enabled_ = true;
+    std::future<std::optional<Frame>> future_;
+};
 
 struct ExposureSliderState {
     int* value = nullptr;
@@ -190,6 +229,7 @@ struct CliOptions {
     bool noSerial = false;
     std::optional<int> baud;
     bool display = false;
+    bool prefetch = true;
     int displayFps = 30;
     std::optional<std::string> record;
     int maxFrames = 0;
@@ -209,6 +249,7 @@ const char* kUsage =
     "  --baud N               UART 波特率\n"
     "  --display              显示预览窗口，r/b 切换红蓝，q 退出\n"
     "  --display-fps N        预览窗口最高刷新率（默认 30，可设 15 降低 CPU 占用）\n"
+    "  --no-prefetch          关闭后台预取下一帧（默认开启）\n"
     "  --record VIDEO         录制带标注的视频（.avi 用 MJPG，其余用 mp4v）\n"
     "  --max-frames N         处理 N 帧后退出；0 表示不限制\n"
     "  --print-telemetry      逐帧打印 AIM 遥测\n"
@@ -270,6 +311,8 @@ CliOptions parseOptions(const std::vector<std::string>& args) {
             options.display = true;
         } else if (arg == "--display-fps") {
             options.displayFps = parseInteger(takeValue(args, i, arg), arg);
+        } else if (arg == "--no-prefetch") {
+            options.prefetch = false;
         } else if (arg == "--record") {
             options.record = takeValue(args, i, arg);
         } else if (arg == "--max-frames") {
@@ -395,6 +438,7 @@ int runCliImpl(const CliOptions& options) {
         }
     }
     std::unique_ptr<CameraSource> source = createCameraSource(config.camera.source, config.camera);
+    PrefetchReader prefetch(*source, options.prefetch);
     std::unique_ptr<SerialLink> link;
     if (config.serial.enabled) {
         link = std::make_unique<SerialLink>(config.serial.port, config.serial.baud,
@@ -484,10 +528,11 @@ int runCliImpl(const CliOptions& options) {
                 ++processed;
                 break;
             }
-            std::optional<Frame> frame = source->read();
+            std::optional<Frame> frame = prefetch.take();
             if (!frame.has_value()) {
                 break;
             }
+            prefetch.start();
             if (link) {
                 const std::vector<std::uint8_t> received = link->readAvailable();
                 if (!received.empty()) {
@@ -631,6 +676,8 @@ int runCliImpl(const CliOptions& options) {
                         logMessage(LogLevel::Info,
                                    "正在应用曝光补偿 " + formatExposureEv(requestedEv) +
                                        "（重启 CSI 相机，可能短暂黑屏）");
+                        // Stop the in-flight read before replacing rpicam-vid.
+                        prefetch.pause();
                         try {
                             source->setExposureEv(requestedEv);
                             appliedExposureSlider = exposureSliderPos;
@@ -645,6 +692,7 @@ int runCliImpl(const CliOptions& options) {
                                        std::string("曝光调整失败，已恢复原曝光: ") +
                                            exposureError.what());
                         }
+                        prefetch.start();
                     }
                 } catch (const cv::Exception& error) {
                     displayEnabled = false;
@@ -666,6 +714,7 @@ int runCliImpl(const CliOptions& options) {
         }
         throw;
     }
+    prefetch.pause();
     if (writer.has_value()) writer->release();
     if (displayEnabled) {
         try { cv::destroyAllWindows(); } catch (const cv::Exception&) {}

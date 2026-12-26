@@ -176,6 +176,22 @@ spacing_ratio_ideal = 2.40
 - `--display` + `--display-fps 30`：`throughput=27.7 fps dropped=197`，说明预览时
   处理慢于采集；旧实现会让延迟持续累积，现在延迟被限制在最近一帧。
 
+### 3.10 可选后台预取
+
+新增 `PrefetchReader`（CLI 默认开启，`--no-prefetch` 关闭）：处理当前帧时，后台
+线程执行下一帧的阻塞读取和解码；主循环在下一轮只取已完成的结果，从而把等待相机/
+解码与 OpenCV 处理重叠。曝光滑块要重启相机时先 `pause()` 等待读线程结束，重启后
+再启动，避免读写同一个 `CameraSource` 的竞争；退出时也会回收预取线程。
+
+Pi 4 的 A/B 实测（240 帧，60 fps，供电波动明显）：
+
+- 无预览：一次 `--no-prefetch` 39.4 fps/dropped=82，对 prefetch 50.6 fps/dropped=0；
+  紧随其后的另一组仅为 50.7 vs 50.6 fps（dropped 都为0）。说明相机/CPU状态好时
+  预取没有额外收益，状态差时可减少积压丢帧。
+- 带 `--display --display-fps 30`：no-prefetch 40.1 fps/dropped=36，
+  prefetch 44.1 fps/dropped=17。
+- 两种模式功能测试都通过；没有证据表明能突破相机约60fps上限。
+
 ## 4. 实测对照
 
 所有数据都是本机或本树莓派的合成/真实相机空场景测试；**不是实机装甲板识别率、
