@@ -71,13 +71,18 @@ cv::Mat ArmorDetector::brightnessMask(const cv::Mat& bgr) const {
     // Brightness candidates come from max(B, G, R), which is the V channel of HSV. This lets
     // us drop the full-frame BGR->HSV conversion and the two full-frame HSV inRange passes.
     // The colour hue/saturation check is then done only on the few light-bar-shaped contours.
-    std::vector<cv::Mat> channels;
-    cv::split(bgr, channels);
-    cv::Mat brightness;
-    cv::max(channels[0], channels[1], brightness);
-    cv::max(brightness, channels[2], brightness);
-    cv::Mat mask;
-    cv::compare(brightness, cv::Scalar(config_.minValue), mask, cv::CMP_GE);
+    // A direct 3-byte scan avoids split/max/compare temporaries and their allocations.
+    cv::Mat mask(bgr.size(), CV_8UC1);
+    const int threshold = static_cast<int>(cv::saturate_cast<uchar>(config_.minValue));
+    for (int y = 0; y < bgr.rows; ++y) {
+        const uchar* src = bgr.ptr<uchar>(y);
+        uchar* dst = mask.ptr<uchar>(y);
+        for (int x = 0; x < bgr.cols; ++x) {
+            const uchar* pixel = src + x * 3;
+            const int maxChannel = std::max({pixel[0], pixel[1], pixel[2]});
+            dst[x] = maxChannel >= threshold ? 255 : 0;
+        }
+    }
     if (!morphKernel_.empty()) {
         cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, morphKernel_);
     }
