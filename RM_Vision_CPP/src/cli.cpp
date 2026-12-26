@@ -676,7 +676,8 @@ int runCliImpl(const CliOptions& options) {
         summary << "结束: frames=" << processed << " elapsed=" << std::fixed << std::setprecision(2)
                 << elapsed << "s throughput=" << std::setprecision(1)
                 << processed / std::max(elapsed, 1e-9) << " fps last="
-                << (hadResult ? stateLabel(lastState) : "NONE");
+                << (hadResult ? stateLabel(lastState) : "NONE")
+                << " dropped=" << source->droppedFrames();
         logMessage(LogLevel::Info, summary.str());
     } else {
         logMessage(LogLevel::Warning, "没有处理到任何帧");

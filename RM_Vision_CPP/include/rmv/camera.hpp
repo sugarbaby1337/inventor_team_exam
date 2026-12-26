@@ -28,6 +28,7 @@ public:
     virtual std::optional<Frame> read() = 0;
     virtual double fps() const = 0;
     virtual void close() {}
+    virtual std::uint64_t droppedFrames() const { return 0; }
     virtual bool supportsExposureEv() const { return false; }
     virtual void setExposureEv(double ev) {
         (void)ev;
@@ -73,10 +74,12 @@ public:
     void close() override;
     bool supportsExposureEv() const override { return true; }
     void setExposureEv(double ev) override;
+    std::uint64_t droppedFrames() const override { return droppedFrames_; }
 
 private:
     void startProcess();
     void stopProcess();
+    void drainAvailableFrames();
 
     CameraConfig config_;
     int fd_ = -1;
@@ -84,6 +87,7 @@ private:
     MjpegFramer framer_;
     std::deque<std::vector<std::uint8_t>> pendingJpegs_;
     std::uint64_t sequence_ = 0;
+    std::uint64_t droppedFrames_ = 0;
 };
 #endif
 

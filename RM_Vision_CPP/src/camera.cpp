@@ -324,8 +324,18 @@ std::optional<Frame> CsiMjpegSource::read() {
             pendingJpegs_.push_back(std::move(jpeg));
         }
     }
-    std::vector<std::uint8_t> jpeg = std::move(pendingJpegs_.front());
-    pendingJpegs_.pop_front();
+    drainAvailableFrames();
+    // If processing is slower than capture, always decode the newest complete JPEG.
+    // Queuing old fields only adds latency and makes aiming react to stale positions.
+    std::vector<std::uint8_t> jpeg;
+    if (pendingJpegs_.size() > 1) {
+        droppedFrames_ += pendingJpegs_.size() - 1;
+        jpeg = std::move(pendingJpegs_.back());
+        pendingJpegs_.clear();
+    } else {
+        jpeg = std::move(pendingJpegs_.front());
+        pendingJpegs_.pop_front();
+    }
     cv::Mat image = cv::imdecode(jpeg, cv::IMREAD_COLOR);
     if (image.empty()) {
         throw CameraError("CSI MJPEG 帧解码失败");
@@ -340,6 +350,25 @@ std::optional<Frame> CsiMjpegSource::read() {
     frame.timestampS = steadySeconds();
     frame.sequence = sequence;
     return frame;
+}
+
+void CsiMjpegSource::drainAvailableFrames() {
+    const int oldFlags = ::fcntl(fd_, F_GETFL, 0);
+    if (oldFlags < 0) return;
+    if (::fcntl(fd_, F_SETFL, oldFlags | O_NONBLOCK) < 0) return;
+    std::uint8_t chunk[16384];
+    for (;;) {
+        const ssize_t count = ::read(fd_, chunk, sizeof(chunk));
+        if (count > 0) {
+            auto frames = framer_.feed(chunk, static_cast<std::size_t>(count));
+            for (auto& jpeg : frames) pendingJpegs_.push_back(std::move(jpeg));
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    ::fcntl(fd_, F_SETFL, oldFlags);
 }
 
 void CsiMjpegSource::close() {
