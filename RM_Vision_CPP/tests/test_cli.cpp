@@ -94,6 +94,10 @@ TEST_CASE(cli_help_and_argument_errors) {
     CHECK_EQ(runCli({"--max-frames", "abc"}), 2);
     capture.clear();
     CHECK_EQ(runCli({"--serial", "/dev/null", "--no-serial"}), 2);
+    capture.clear();
+    CHECK_EQ(runCli({"--display-fps", "0", "--no-serial"}), 2);
+    CHECK_EQ(runCli({"--display-fps", "121", "--no-serial"}), 2);
+    CHECK(capture.err().find("--display-fps") != std::string::npos);
 }
 
 TEST_CASE(cli_offline_replay_prints_telemetry_and_records_annotated_video) {

@@ -30,29 +30,74 @@ double boxIou(const ArmorDetection& left, const ArmorDetection& right) {
     return unionArea > kEps ? intersection / unionArea : 0.0;
 }
 
+bool matchesHueColor(const std::vector<HueRange>& ranges, int hue) {
+    for (const HueRange& range : ranges) {
+        if (hue >= range.low && hue <= range.high) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 ArmorDetector::ArmorDetector(DetectorConfig config, Color color)
-    : config_(std::move(config)), color_(color) {}
-
-cv::Mat ArmorDetector::colorMask(const cv::Mat& hsv, Color color) const {
-    const auto& ranges = color == Color::Red ? config_.redHueRanges : config_.blueHueRanges;
-    cv::Mat mask = cv::Mat::zeros(hsv.size(), CV_8UC1);
-    for (const HueRange& range : ranges) {
-        cv::Mat part;
-        cv::inRange(hsv, cv::Scalar(range.low, config_.minSaturation, config_.minValue),
-                    cv::Scalar(range.high, 255, 255), part);
-        cv::bitwise_or(mask, part, mask);
-    }
+    : config_(std::move(config)), color_(color) {
     if (config_.morphKernel > 1) {
-        const cv::Mat kernel =
-            cv::getStructuringElement(cv::MORPH_RECT, cv::Size(config_.morphKernel, config_.morphKernel));
-        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+        morphKernel_ = cv::getStructuringElement(
+            cv::MORPH_RECT, cv::Size(config_.morphKernel, config_.morphKernel));
+    }
+}
+
+cv::Mat ArmorDetector::brightnessMask(const cv::Mat& bgr) const {
+    // Brightness candidates come from max(B, G, R), which is the V channel of HSV. This lets
+    // us drop the full-frame BGR->HSV conversion and the two full-frame HSV inRange passes.
+    // The colour hue/saturation check is then done only on the few light-bar-shaped contours.
+    std::vector<cv::Mat> channels;
+    cv::split(bgr, channels);
+    cv::Mat brightness;
+    cv::max(channels[0], channels[1], brightness);
+    cv::max(brightness, channels[2], brightness);
+    cv::Mat mask;
+    cv::compare(brightness, cv::Scalar(config_.minValue), mask, cv::CMP_GE);
+    if (!morphKernel_.empty()) {
+        cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, morphKernel_);
     }
     return mask;
 }
 
-std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& mask) const {
+bool ArmorDetector::contourHasColor(const cv::Mat& bgr, const std::vector<cv::Point>& contour,
+                                    Color color) const {
+    const cv::Rect roi = cv::boundingRect(contour) & cv::Rect(0, 0, bgr.cols, bgr.rows);
+    if (roi.empty()) return false;
+    cv::Mat localMask = cv::Mat::zeros(roi.size(), CV_8UC1);
+    const std::vector<std::vector<cv::Point>> oneContour{contour};
+    cv::drawContours(localMask, oneContour, -1, cv::Scalar(255), cv::FILLED, cv::LINE_8,
+                     cv::noArray(), 0, cv::Point(-roi.x, -roi.y));
+    const cv::Scalar mean = cv::mean(bgr(roi), localMask);
+    const double b = mean[0], g = mean[1], r = mean[2];
+    const double maxValue = std::max({b, g, r});
+    const double minValue = std::min({b, g, r});
+    if (maxValue <= 0.0 || maxValue < config_.minValue) return false;
+    const double delta = maxValue - minValue;
+    const double saturation = 255.0 * delta / maxValue;
+    if (saturation < config_.minSaturation) return false;
+    double hue = 0.0;
+    if (delta > 0.0) {
+        if (maxValue == r) {
+            hue = 60.0 * std::fmod((g - b) / delta, 6.0);
+        } else if (maxValue == g) {
+            hue = 60.0 * ((b - r) / delta + 2.0);
+        } else {
+            hue = 60.0 * ((r - g) / delta + 4.0);
+        }
+        hue = std::fmod(hue + 360.0, 360.0) / 2.0;
+    }
+    const int hueOpenCv = static_cast<int>(std::lround(hue)) % 180;
+    const auto& ranges = color == Color::Red ? config_.redHueRanges : config_.blueHueRanges;
+    return matchesHueColor(ranges, hueOpenCv);
+}
+
+std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& bgr, const cv::Mat& mask,
+                                              Color color) const {
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
     std::vector<LightBar> bars;
@@ -92,6 +137,9 @@ std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& mask) const {
         if (tilt > config_.maxBarTiltDeg) {
             continue;
         }
+        if (!contourHasColor(bgr, contour, color)) {
+            continue;
+        }
         LightBar bar;
         bar.cx = rect.center.x;
         bar.cy = rect.center.y;
@@ -103,6 +151,24 @@ std::vector<LightBar> ArmorDetector::findBars(const cv::Mat& mask) const {
         bars.push_back(bar);
     }
     return bars;
+}
+
+bool ArmorDetector::pairContainsThirdBar(const std::vector<LightBar>& bars, std::size_t first,
+                                         std::size_t second) const {
+    const LightBar& a = bars[first];
+    const LightBar& b = bars[second];
+    const double minX = std::min(a.cx - a.width / 2.0, b.cx - b.width / 2.0);
+    const double maxX = std::max(a.cx + a.width / 2.0, b.cx + b.width / 2.0);
+    const double minY = std::min(a.cy - a.height / 2.0, b.cy - b.height / 2.0);
+    const double maxY = std::max(a.cy + a.height / 2.0, b.cy + b.height / 2.0);
+    for (std::size_t k = 0; k < bars.size(); ++k) {
+        if (k == first || k == second) continue;
+        const LightBar& other = bars[k];
+        if (other.cx > minX && other.cx < maxX && other.cy > minY && other.cy < maxY) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::optional<ArmorDetection> ArmorDetector::makeCandidate(const LightBar& first,
@@ -200,13 +266,12 @@ DetectionResult ArmorDetector::detect(const cv::Mat& bgr) {
     }
     const auto started = std::chrono::steady_clock::now();
     const Color color = color_;  // snapshot: one colour per frame
-    cv::Mat hsv;
-    cv::cvtColor(bgr, hsv, cv::COLOR_BGR2HSV);
-    const cv::Mat mask = colorMask(hsv, color);
-    const std::vector<LightBar> bars = findBars(mask);
+    const cv::Mat mask = brightnessMask(bgr);
+    const std::vector<LightBar> bars = findBars(bgr, mask, color);
     std::vector<ArmorDetection> candidates;
     for (std::size_t i = 0; i < bars.size(); ++i) {
         for (std::size_t j = i + 1; j < bars.size(); ++j) {
+            if (pairContainsThirdBar(bars, i, j)) continue;
             auto armor = makeCandidate(bars[i], bars[j], color);
             if (armor.has_value()) {
                 candidates.push_back(std::move(*armor));

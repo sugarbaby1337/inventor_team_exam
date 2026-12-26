@@ -9,11 +9,11 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 根目录就是 CMake 工程；已包含源码、测试、配置、文档、固件协议参考与合成演示视频，
 不含 OpenCV 构建目录、缓存或临时文件。原 Python 版单独放在 `RM_Vision_Python`。
 
-> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 58 个测试
-> 用例、2685 个断言和合成轨迹 benchmark；Linux 专用代码（CSI 管道、termios UART）
-> 只做了面向 `x86_64-linux-gnu` 的交叉编译检查，**尚未在真实树莓派 4B、摄像头、
-> 装甲板和电控上运行验证**。实机参数和指标必须按 [实机调参与验收](docs/TUNING.md)
-> 自行测量，合成数字不能当作 95%/15 fps 的实机证明。
+> 实机状态：C++ 版在 Windows 开发机用 Zig/Clang 编译 OpenCV 4.12 后通过 60 个测试
+> 用例、2694 个断言和红/蓝合成轨迹 benchmark；并已在真实 Raspberry Pi 4B + OV5647
+> 上完成标定、实时采集、亮度阈值识别与 run.sh 生命周期实测。真实装甲板识别率、闭环
+> 误差和长时间稳定性仍必须按 [实机调参与验收](docs/TUNING.md) 自行测量；合成数字
+> 不能当作 95% 命中率或闭环误差的证明。优化前后的对照见 [性能优化记录](docs/OPTIMIZATION.md)。
 
 ![C++ 合成场景跟踪预览](docs/images/preview_tracking.png)
 
@@ -23,7 +23,7 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 |---|---|---|
 | 摄像头 CSI | Picamera2/libcamera | `rpicam-vid`（旧名 `libcamera-vid`）MJPEG 子进程，逐帧 `cv::imdecode` |
 | USB/V4L2/视频文件 | OpenCV VideoCapture | `cv::VideoCapture`，同样支持 `usb:0`、`v4l2:/dev/video0`、文件 |
-| 装甲板识别 | HSV → 灯条 → 几何配对 → NMS | 同算法、同默认参数，OpenCV C++ API |
+| 装甲板识别 | HSV → 灯条 → 几何配对 → NMS | 亮度 V 掩码 → 灯条 → 轮廓内平均颜色验证 → 几何配对 → NMS（更快，语义见优化记录） |
 | 红蓝互斥 | 每帧仅一种颜色 | 同；未选颜色不做阈值/轮廓/配对 |
 | 颜色切换 | CLI/键盘/UART | 同：`--color`、`r`/`b`、`SET_COLOR`+`ACK` |
 | 跟踪/丢失 | alpha-beta 滤波，无效帧误差全零 | 同；`AimTelemetry` 仍按 26 字节发送 |
@@ -31,7 +31,7 @@ C99 参考头文件仍是 [`firmware/rm_vision_link.h`](firmware/rm_vision_link.
 | 配置 | Python `tomllib` 读取 TOML | 自带的聚焦 TOML 子集解析器，兼容本项目的 `config.toml` |
 | 相机标定/去畸变 | 需另行标定，主程序未自动加载 | 内置 `calib` 工具；主程序自动加载 `camera.yml`，一次性建映射、逐帧去畸变后再识别 |
 | 曝光调节 | 无 | 预览窗口 EV 滑块（CSI，-3.0..+3.0 EV，防抖后重启相机），配置 `[camera] exposure_ev` |
-| 帧率 | 30 fps 目标 | 同一帧率参数；CSI MJPEG 的帧率由 `rpicam-vid --framerate` 设置 |
+| 帧率 | 30 fps 目标 | 相机默认 `fps=60`（OV5647 640×480 上限约 62.5）；`--display-fps` 默认 30 限制 GUI 占用 |
 
 `config.toml` 的相机/识别/跟踪/串口字段和默认值与 Python 版相同；C++ 版额外有
 `[calibration]` 段（见 [相机标定与自动去畸变](docs/CALIBRATION.md)）。C++ 解析器支持本项目用到的 TOML
@@ -130,7 +130,8 @@ cd ~/RM_Vision_CPP
 ```
 
 生成 `demo.avi`、`preview_tracking.png`、`preview_lost.png`、`metrics.json`、
-`summary.txt`。本次开发机结果（640×480@30，240 帧，其中 17 帧遮挡）：
+`summary.txt`。`--color blue` 可测试蓝方目标。本次开发机结果（640×480@30，
+240 帧，其中 17 帧遮挡；红、蓝两种目标都通过）：
 
 | 指标 | C++ 版结果 |
 |---|---:|
@@ -139,10 +140,10 @@ cd ~/RM_Vision_CPP
 | 遮挡帧误报有效目标 | 0 |
 | 无效帧带非零字段 | 0 |
 | 错误颜色上报 | 0 |
-| 跟踪中心相对合成真值误差 | 均值 2.36 px，P95 9.00 px，最大 10.10 px |
+| 跟踪中心相对合成真值误差 | 均值 2.36 px，P95 9.00 px，红/蓝最大 10.09/10.11 px |
 | 10% 画面宽上限 | 64.0 px |
-| 开发机纯处理耗时 | 均值 0.93 ms，P95 1.39 ms |
-| 开发机含合成渲染吞吐 | 144.5 fps（不等于树莓派实机 FPS） |
+| 开发机纯处理耗时 | 红：均值 0.65 ms，P95 0.78 ms；蓝：0.64 / 0.82 ms |
+| 开发机含合成渲染吞吐 | 214.3 / 216.0 fps（红/蓝；不等于树莓派实机 FPS） |
 
 完整输出保存在 [`docs/benchmark_metrics.json`](docs/benchmark_metrics.json) 与
 [`docs/benchmark_summary.txt`](docs/benchmark_summary.txt)，丢失状态预览见
@@ -226,7 +227,7 @@ ctest --test-dir build --output-on-failure
 ./build/rmv_tests protocol
 ```
 
-当前共 **58 个测试用例、2685 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
+当前共 **60 个测试用例、2694 个断言**：CRC/小端帧/分帧与损坏重同步、AIM 语义
 校验/黄金向量、ACK/颜色切换幂等、TOML 配置与非法值、合成装甲板正负样本/倾斜/远近、
 红蓝互斥、alpha-beta 跟踪/丢失全零/重捕、UART 命令、MJPEG 分帧、视频回放、
 标注录制、标定文件读写/校验、去畸变映射/尺寸不匹配、标定加载回退、曝光配置/CSI `--ev`
@@ -260,8 +261,8 @@ RM_Vision_CPP/
 ├── src/                   对应实现 + main.cpp
 ├── tools/benchmark.cpp    合成 benchmark 可执行文件
 ├── tools/calib.cpp        拍照、标定、合成自检工具（已并入 CMake）
-├── tests/                 自包含测试框架 + 58 个用例
-├── docs/                  协议、调参、标定手册、UART 上机补充、benchmark 结果与预览图
+├── tests/                 自包含测试框架 + 60 个用例
+├── docs/                  协议、调参、标定手册、优化记录、UART 上机补充与预览图
 ├── firmware/              C99 电控协议参考与黄金向量测试
 └── demo/                  C++ 版合成演示视频
 ```
@@ -284,7 +285,7 @@ RM_Vision_CPP/
 - **实机调参**：默认 HSV/几何参数只在合成图上验证。请用真实摄像头录像，按
   [实机调参与验收](docs/TUNING.md) 调 `config.toml` 并实测 2 m 识别率、0.5 m/s
   闭环误差、静止抖动、丢失 3 s 和 10 min 连续运行。
-- **性能**：C++ 版开发机纯处理约 0.93 ms/帧；这只说明算法本身轻量。`rpicam-vid`
+- **性能**：C++ 版开发机纯处理约 0.65 ms/帧（优化前约 0.91 ms）；这只说明算法本身轻量。`rpicam-vid`
   MJPEG 编码/解码、UART、显示/录制和树莓派 CPU 会共同决定实机帧率，必须实测 ≥15 fps。
 - **TOML**：仅实现项目所需子集；不要在配置里写多行字符串、内联表、日期等高级
   TOML 语法。未知字段会被拒绝，避免拼写错误静默生效。

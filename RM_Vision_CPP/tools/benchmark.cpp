@@ -75,6 +75,7 @@ int main(int argc, char** argv) {
     double fps = 30.0;
     double speedPxS = 250.0;
     bool makeVideo = true;
+    rmv::Color targetColor = rmv::Color::Red;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto value = [&]() -> std::string {
@@ -88,10 +89,11 @@ int main(int argc, char** argv) {
             else if (arg == "--height") height = std::stoi(value());
             else if (arg == "--fps") fps = std::stod(value());
             else if (arg == "--speed-px-s") speedPxS = std::stod(value());
+            else if (arg == "--color") targetColor = rmv::parseColor(value());
             else if (arg == "--no-video") makeVideo = false;
             else if (arg == "--help") {
                 std::cout << "用法: rmv_benchmark [--out DIR] [--frames N] [--width W] [--height H] "
-                             "[--fps F] [--speed-px-s V] [--no-video]\n";
+                             "[--fps F] [--speed-px-s V] [--color red|blue] [--no-video]\n";
                 return 0;
             } else {
                 throw std::runtime_error("未知选项: " + arg);
@@ -108,7 +110,7 @@ int main(int argc, char** argv) {
     try {
         std::filesystem::create_directories(outDir);
         rmv::AppConfig config;
-        config.targetColor = rmv::Color::Red;
+        config.targetColor = targetColor;
         rmv::VisionPipeline pipeline(config);
         const double xMin = 175.0;
         const double xMax = 465.0;
@@ -148,7 +150,7 @@ int main(int argc, char** argv) {
                 rmv::ArmorSpec spec;
                 spec.cx = truthX;
                 spec.cy = truthY;
-                spec.color = rmv::Color::Red;
+                spec.color = targetColor;
                 spec.tiltDeg = tilt;
                 armors.push_back(spec);
             }
@@ -159,7 +161,7 @@ int main(int argc, char** argv) {
             detectionMs.push_back(
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tick)
                     .count());
-            if (result.telemetry.color != rmv::Color::Red) ++wrongColor;
+            if (result.telemetry.color != targetColor) ++wrongColor;
             if (!result.telemetry.valid &&
                 (result.telemetry.targetId != 0 || result.telemetry.confidence != 0 ||
                  result.telemetry.centerX != 0 || result.telemetry.centerY != 0 ||
@@ -219,7 +221,8 @@ int main(int argc, char** argv) {
                 << "================================================================\n"
                 << "frames: " << frames << ", visible: " << visibleTotal
                 << ", occluded: " << emptyFrames << "\n"
-                << "colour: RED only, wrong-colour reports: " << wrongColor << "\n"
+                << "colour: " << rmv::colorLabel(targetColor)
+                << " only, wrong-colour reports: " << wrongColor << "\n"
                 << std::fixed << std::setprecision(2)
                 << "detection recall (visible): " << recall * 100.0 << "%\n"
                 << "tracking valid (visible): " << validRate * 100.0 << "%\n"
@@ -245,7 +248,7 @@ int main(int argc, char** argv) {
              << "  \"frames\": " << frames << ",\n"
              << "  \"visible_frames\": " << visibleTotal << ",\n"
              << "  \"occluded_frames\": " << emptyFrames << ",\n"
-             << "  \"color\": \"RED\",\n"
+             << "  \"color\": \"" << rmv::colorLabel(targetColor) << "\",\n"
              << "  \"synthetic_target_speed_px_s\": " << speedPxS << ",\n"
              << "  \"detection_recall_on_visible\": " << recall << ",\n"
              << "  \"tracking_valid_rate_on_visible\": " << validRate << ",\n"

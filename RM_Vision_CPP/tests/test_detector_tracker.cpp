@@ -243,6 +243,37 @@ TEST_CASE(detector_noise_and_config) {
     CHECK(impossibleDetector.detect(scene({spec(320, 240)})).armors.empty());
 }
 
+TEST_CASE(detector_rejects_outer_pair_when_a_third_bar_is_between) {
+    ArmorDetector detector;
+    cv::Mat three = blank();
+    // Adjacent spacing is too tight for a legal armor pair (30 px), but the outer pair
+    // (60 px, ratio 1.28) would pass the spacing/aspect rules by skipping the middle light.
+    // The containment check borrowed from common RM detectors must reject that outer pair.
+    drawBars(three, {280, 310, 340});
+    const DetectionResult result = detector.detect(three);
+    CHECK_EQ(result.bars.size(), std::size_t{3});
+    CHECK(result.armors.empty());
+}
+
+TEST_CASE(detector_bright_white_distractors_fail_contour_color_check) {
+    ArmorDetector detector;
+    cv::Mat white = blank();
+    drawBars(white, {220, 420}, cv::Scalar(255, 255, 255));
+    const DetectionResult whiteResult = detector.detect(white);
+    CHECK(whiteResult.bars.empty());
+    CHECK(whiteResult.armors.empty());
+
+    // A real target next to a bright white bar must keep working; the white bar itself
+    // must not enter the bar list (previously the full-image HSV mask did this filtering).
+    ArmorSpec armor = spec(300, 240);
+    cv::Mat mixed = scene({armor});
+    cv::rectangle(mixed, cv::Point(449, 216), cv::Point(459, 263), cv::Scalar(255, 255, 255),
+                  cv::FILLED);
+    const DetectionResult mixedResult = detector.detect(mixed);
+    CHECK_EQ(mixedResult.bars.size(), std::size_t{2});
+    CHECK_EQ(mixedResult.armors.size(), std::size_t{1});
+}
+
 TEST_CASE(detector_invalid_images_throw) {
     ArmorDetector detector;
     CHECK_THROWS_AS(detector.detect(cv::Mat()), std::invalid_argument);

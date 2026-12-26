@@ -10,8 +10,8 @@
   "false_valid_on_occluded_frames": 0,
   "invalid_frame_nonzero_fields": 0,
   "wrong_color_reports": 0,
-  "localisation_error_px": {"mean": 2.358273, "p95": 8.996970, "max": 10.101606, "limit_10pct_frame_width_px": 64.000000},
-  "localisation_error_fraction_of_frame_width": {"mean": 0.003685, "p95": 0.014058, "max": 0.015784},
-  "processing_only": {"mean_ms": 0.929859, "p95_ms": 1.385000, "throughput_fps_on_this_host": 144.547810},
+  "localisation_error_px": {"mean": 2.358273, "p95": 8.998617, "max": 10.093697, "limit_10pct_frame_width_px": 64.000000},
+  "localisation_error_fraction_of_frame_width": {"mean": 0.003685, "p95": 0.014060, "max": 0.015771},
+  "processing_only": {"mean_ms": 0.654001, "p95_ms": 0.783200, "throughput_fps_on_this_host": 214.345865},
   "checks": {"recall_at_least_98pct": true, "valid_on_visible_at_least_98pct": true, "zero_false_valid_on_occluded": true, "zero_invalid_nonzero_fields": true, "zero_wrong_color_reports": true, "localisation_max_below_10pct_width": true}
 }

@@ -7,7 +7,9 @@ target_color = "red"
 source = "csi"
 width = 640
 height = 480
-fps = 30
+# OV5647 的 640x480 模式最高约 62.5 fps；经过检测/去畸变优化后默认用 60 fps。
+# 若供电不足、温度过高或低光下噪点/拖影影响识别，可改为 45 或 30 再对比。
+fps = 60
 # 曝光补偿 EV：-3.0 更暗 .. +3.0 更亮；仅 CSI 预览滑块可运行时调节
 exposure_ev = 0.0
 fourcc = "MJPG"

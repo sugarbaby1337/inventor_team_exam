@@ -6,8 +6,8 @@ detection recall (visible): 100.00%
 tracking valid (visible): 100.00%
 false valid on occluded frames: 0
 nonzero fields on invalid frames: 0
-localisation error px: mean=2.36 p95=9.00 max=10.10
+localisation error px: mean=2.36 p95=9.00 max=10.09
 10% frame width limit: 64.00 px
-host processing: mean=0.93 ms p95=1.39 ms
-host throughput (incl. rendering): 144.5 fps
+host processing: mean=0.65 ms p95=0.78 ms
+host throughput (incl. rendering): 214.3 fps
 checks: ALL PASS

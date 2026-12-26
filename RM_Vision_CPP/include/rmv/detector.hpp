@@ -19,14 +19,19 @@ public:
     DetectionResult detect(const cv::Mat& bgr);
 
 private:
-    cv::Mat colorMask(const cv::Mat& hsv, Color color) const;
-    std::vector<LightBar> findBars(const cv::Mat& mask) const;
+    cv::Mat brightnessMask(const cv::Mat& bgr) const;
+    bool contourHasColor(const cv::Mat& bgr, const std::vector<cv::Point>& contour,
+                         Color color) const;
+    std::vector<LightBar> findBars(const cv::Mat& bgr, const cv::Mat& mask, Color color) const;
+    bool pairContainsThirdBar(const std::vector<LightBar>& bars, std::size_t first,
+                              std::size_t second) const;
     std::optional<ArmorDetection> makeCandidate(const LightBar& first, const LightBar& second,
                                                 Color color) const;
     std::vector<ArmorDetection> deduplicate(std::vector<ArmorDetection> candidates) const;
 
     DetectorConfig config_;
     Color color_;
+    cv::Mat morphKernel_;
 };
 
 }  // namespace rmv

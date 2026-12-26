@@ -259,7 +259,7 @@ TEST_CASE(config_example_matches_defaults) {
     CHECK_EQ(config.camera.source, std::string("csi"));
     CHECK_EQ(config.camera.width, 640);
     CHECK_EQ(config.camera.height, 480);
-    CHECK_EQ(config.camera.fps, 30);
+    CHECK_EQ(config.camera.fps, 60);
     CHECK_NEAR(config.camera.exposureEv, 0.0, 1e-12);
     CHECK_EQ(config.detector.redHueRanges.size(), std::size_t{2});
     CHECK_EQ(config.detector.redHueRanges[0].low, 0);

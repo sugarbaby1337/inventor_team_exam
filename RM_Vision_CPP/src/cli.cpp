@@ -190,6 +190,7 @@ struct CliOptions {
     bool noSerial = false;
     std::optional<int> baud;
     bool display = false;
+    int displayFps = 30;
     std::optional<std::string> record;
     int maxFrames = 0;
     bool printTelemetry = false;
@@ -207,6 +208,7 @@ const char* kUsage =
     "  --no-serial            不打开串口（离线/无电控调试）\n"
     "  --baud N               UART 波特率\n"
     "  --display              显示预览窗口，r/b 切换红蓝，q 退出\n"
+    "  --display-fps N        预览窗口最高刷新率（默认 30，可设 15 降低 CPU 占用）\n"
     "  --record VIDEO         录制带标注的视频（.avi 用 MJPG，其余用 mp4v）\n"
     "  --max-frames N         处理 N 帧后退出；0 表示不限制\n"
     "  --print-telemetry      逐帧打印 AIM 遥测\n"
@@ -266,6 +268,8 @@ CliOptions parseOptions(const std::vector<std::string>& args) {
             options.baud = parseInteger(takeValue(args, i, arg), arg);
         } else if (arg == "--display") {
             options.display = true;
+        } else if (arg == "--display-fps") {
+            options.displayFps = parseInteger(takeValue(args, i, arg), arg);
         } else if (arg == "--record") {
             options.record = takeValue(args, i, arg);
         } else if (arg == "--max-frames") {
@@ -317,6 +321,9 @@ AppConfig runtimeConfig(const CliOptions& options) {
     }
     if (options.maxFrames < 0) {
         throw ConfigError("--max-frames 不能为负数");
+    }
+    if (options.displayFps < 1 || options.displayFps > 120) {
+        throw ConfigError("--display-fps 必须在 1..120 内");
     }
     if (options.noCalibration) {
         config.calibration.enabled = false;
@@ -416,6 +423,8 @@ int runCliImpl(const CliOptions& options) {
     std::chrono::steady_clock::time_point exposureChangedAt{};
     ExposureSliderState exposureMouseState;
     exposureMouseState.value = &exposureSliderPos;
+    std::optional<std::chrono::steady_clock::time_point> lastDisplay;
+    const std::chrono::duration<double> displayPeriod(1.0 / options.displayFps);
 #ifdef __linux__
     bool windowPositioned = false;
 #endif
@@ -523,8 +532,14 @@ int runCliImpl(const CliOptions& options) {
                 std::cout << formatTelemetry(result.telemetry) << '\n' << std::flush;
             }
             const double measuredFps = rate.update();
+            const auto displayNow = std::chrono::steady_clock::now();
+            bool showDisplay = false;
+            if (displayEnabled) {
+                showDisplay =
+                    !lastDisplay.has_value() || displayNow - *lastDisplay >= displayPeriod;
+            }
             std::optional<cv::Mat> canvas;
-            if (displayEnabled || options.record.has_value()) {
+            if (showDisplay || options.record.has_value()) {
                 const std::string exposureText =
                     exposureControlAvailable
                         ? formatExposureEv(exposureSliderToEv(exposureSliderPos))
@@ -558,36 +573,44 @@ int runCliImpl(const CliOptions& options) {
                 }
                 writer->write(*canvas);
             }
-            if (displayEnabled && canvas.has_value()) {
+            if (displayEnabled) {
                 try {
-                    if (exposureControlAvailable) {
-                        exposureMouseState.width = canvas->cols;
-                        exposureMouseState.height = canvas->rows;
-                        drawExposureSlider(*canvas, exposureSliderPos);
-                    }
-                    cv::imshow("RM Vision", *canvas);
+                    if (showDisplay && canvas.has_value()) {
+                        if (exposureControlAvailable) {
+                            exposureMouseState.width = canvas->cols;
+                            exposureMouseState.height = canvas->rows;
+                            drawExposureSlider(*canvas, exposureSliderPos);
+                        }
+                        cv::imshow("RM Vision", *canvas);
 #ifdef __linux__
-                    if (!windowPositioned) {
-                        // On the Pi desktop the window manager can place a new 640x480 window
-                        // too low on a 646-pixel-high screen, hiding the bottom exposure band.
-                        // Move it to a safe top-left position once so the slider is clickable.
-                        cv::moveWindow("RM Vision", 20, 50);
-                        windowPositioned = true;
-                    }
+                        if (!windowPositioned) {
+                            // On the Pi desktop the window manager can place a new 640x480 window
+                            // too low on a 646-pixel-high screen, hiding the bottom exposure band.
+                            // Move it to a safe top-left position once so the slider is clickable.
+                            cv::moveWindow("RM Vision", 20, 50);
+                            windowPositioned = true;
+                        }
 #endif
-                    if (exposureControlAvailable && !exposureSliderCreated) {
-                        // Draw the slider into the image and use a mouse callback instead of
-                        // cv::createTrackbar. OpenCV's Qt trackbar is a QSlider that takes
-                        // keyboard focus (Qt::StrongFocus), so after adding it q/r/b and ESC
-                        // no longer reach the window's key handler. The in-image slider keeps
-                        // keyboard events working while still allowing mouse dragging.
-                        cv::setMouseCallback("RM Vision", onExposureSliderMouse, &exposureMouseState);
-                        exposureSliderCreated = true;
-                        observedExposureSlider = exposureSliderPos;
-                        logMessage(LogLevel::Info,
-                                   "曝光滑块已启用（画面底部，用鼠标拖动）: -3.0..+3.0 EV，"
-                                   "拖动停止约 0.35 秒后应用（CSI 相机）");
+                        if (exposureControlAvailable && !exposureSliderCreated) {
+                            // Draw the slider into the image and use a mouse callback instead of
+                            // cv::createTrackbar. OpenCV's Qt trackbar is a QSlider that takes
+                            // keyboard focus (Qt::StrongFocus), so after adding it q/r/b and ESC
+                            // no longer reach the window's key handler. The in-image slider keeps
+                            // keyboard events working while still allowing mouse dragging.
+                            cv::setMouseCallback("RM Vision", onExposureSliderMouse,
+                                                 &exposureMouseState);
+                            exposureSliderCreated = true;
+                            observedExposureSlider = exposureSliderPos;
+                            logMessage(LogLevel::Info,
+                                       "曝光滑块已启用（画面底部，用鼠标拖动）: -3.0..+3.0 EV，"
+                                       "拖动停止约 0.35 秒后应用（CSI 相机）");
+                        }
+                        lastDisplay = displayNow;
                     }
+                    // waitKey must still run on frames where imshow is skipped: it polls the
+                    // window keyboard/mouse events and the q/r/b hotkeys. Only the expensive
+                    // annotation+imshow is capped by --display-fps, so UART/tracking keeps its
+                    // full rate while a 60 fps pipeline no longer pays GUI cost on every frame.
                     const int key = cv::waitKey(1) & 0xFF;
                     if (handleKey(key)) {
                         ++processed;
