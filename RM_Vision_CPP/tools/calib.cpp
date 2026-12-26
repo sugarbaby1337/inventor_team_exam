@@ -8,6 +8,7 @@
 // Board geometry defaults come from [calibration] in config.toml. CLI options override them.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -332,32 +333,57 @@ int runCapture(const std::filesystem::path& outDir, const rmv::AppConfig& config
     const cv::Size patternSize(board.cols, board.rows);
     std::uint64_t nextIndex = nextCaptureIndex(outDir);
     int savedThisRun = 0;
+    bool boardFound = false;
+    std::vector<cv::Point2f> boardCorners;
+    double lastPreviewCheckS = -1.0;
+    constexpr double kPreviewCheckIntervalS = 0.35;
+    const std::string windowName = "RM Vision Calibration Capture";
     std::cout << "棋盘格内角点 " << board.cols << "x" << board.rows
               << "，照片保存到 " << outDir.string() << "\n"
-              << "空格=保存（显示 BOARD OK 才保存）  q/ESC=退出\n";
+              << "空格=保存（保存前会再做一次准确校验）  q/ESC=退出\n"
+              << "提示：预览检测已限频；如果窗口仍未获得键盘焦点，请先点击一下摄像头窗口。\n";
     try {
-        cv::namedWindow("RM Vision Calibration Capture", cv::WINDOW_NORMAL);
-        cv::resizeWindow("RM Vision Calibration Capture", 640, 480);
-        for (;;) {
-            std::optional<rmv::Frame> frame = source->read();
-            if (!frame.has_value()) break;
-            cv::Mat gray;
-            cv::cvtColor(frame->image, gray, cv::COLOR_BGR2GRAY);
-            std::vector<cv::Point2f> corners;
-            const bool found = cv::findChessboardCornersSB(
-                gray, patternSize, corners,
-                cv::CALIB_CB_EXHAUSTIVE | cv::CALIB_CB_ACCURACY);
-            cv::Mat preview = frame->image.clone();
-            if (found) cv::drawChessboardCorners(preview, patternSize, corners, found);
+        cv::namedWindow(windowName, cv::WINDOW_NORMAL);
+        cv::resizeWindow(windowName, 640, 480);
+        auto drawPreview = [&](const cv::Mat& image, bool found,
+                               const std::vector<cv::Point2f>& corners) {
+            cv::Mat preview = image.clone();
+            if (found && !corners.empty()) {
+                cv::drawChessboardCorners(preview, patternSize, corners, true);
+            }
             std::ostringstream status;
-            status << "saved:" << savedThisRun << "   "
-                   << (found ? "BOARD OK" : "no board")
+            status << "saved:" << savedThisRun << "   " << (found ? "BOARD OK" : "no board")
                    << "   [SPACE]=save  [q]=quit";
             cv::putText(preview, status.str(), cv::Point(8, 25), cv::FONT_HERSHEY_SIMPLEX, 0.6,
                         found ? cv::Scalar(0, 255, 0) : cv::Scalar(0, 0, 255), 2, cv::LINE_AA);
-            cv::imshow("RM Vision Calibration Capture", preview);
-            const int key = cv::waitKey(30) & 0xFF;
-            if ((key == ' ' || key == 's' || key == 'S') && found) {
+            return preview;
+        };
+        for (;;) {
+            std::optional<rmv::Frame> frame = source->read();
+            if (!frame.has_value()) break;
+            // Show every new frame immediately and poll keys with a 1 ms wait. Do this BEFORE
+            // any board detection so q/Esc stays responsive even when a check is due.
+            cv::imshow(windowName, drawPreview(frame->image, boardFound, boardCorners));
+            const int key = cv::waitKey(1) & 0xFF;
+            if (key == 'q' || key == 27) break;
+
+            if (key == ' ' || key == 's' || key == 'S') {
+                // Saving is infrequent (manual key press): run the accurate detector on THIS
+                // frame, so a stale preview result can never allow a bad image to be saved.
+                cv::Mat gray;
+                cv::cvtColor(frame->image, gray, cv::COLOR_BGR2GRAY);
+                std::vector<cv::Point2f> corners;
+                boardFound = cv::findChessboardCornersSB(
+                    gray, patternSize, corners,
+                    cv::CALIB_CB_EXHAUSTIVE | cv::CALIB_CB_ACCURACY);
+                boardCorners = boardFound ? corners : std::vector<cv::Point2f>{};
+                lastPreviewCheckS =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+                        .count();
+                if (!boardFound) {
+                    std::cout << "当前帧准确校验未找到完整棋盘格，不保存；请让整张棋盘清晰入镜后再按空格。\n";
+                    continue;
+                }
                 std::ostringstream name;
                 name << "frame_" << std::setw(3) << std::setfill('0') << nextIndex << ".jpg";
                 const std::filesystem::path path = outDir / name.str();
@@ -368,8 +394,27 @@ int runCapture(const std::filesystem::path& outDir, const rmv::AppConfig& config
                 std::cout << "已保存 " << path.string() << "\n";
                 ++nextIndex;
                 ++savedThisRun;
+                continue;
             }
-            if (key == 'q' || key == 27) break;
+
+            // Heavy corner detection is throttled. The fast default mode is used only for the
+            // preview; saved images are verified with EXHAUSTIVE|ACCURACY above. Earlier versions
+            // ran the accurate detector every frame, which could queue up seconds of latency on
+            // a Raspberry Pi 4 and delay q/Esc until the user thought the window was stuck.
+            const double nowS =
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
+                    .count();
+            if (lastPreviewCheckS < 0.0 || nowS - lastPreviewCheckS >= kPreviewCheckIntervalS) {
+                cv::Mat gray;
+                cv::cvtColor(frame->image, gray, cv::COLOR_BGR2GRAY);
+                std::vector<cv::Point2f> corners;
+                boardFound = cv::findChessboardCornersSB(gray, patternSize, corners);
+                boardCorners = boardFound ? corners : std::vector<cv::Point2f>{};
+                lastPreviewCheckS = nowS;
+                cv::imshow(windowName, drawPreview(frame->image, boardFound, boardCorners));
+                const int keyAfterCheck = cv::waitKey(1) & 0xFF;
+                if (keyAfterCheck == 'q' || keyAfterCheck == 27) break;
+            }
         }
     } catch (const cv::Exception& error) {
         try { cv::destroyAllWindows(); } catch (const cv::Exception&) {}
